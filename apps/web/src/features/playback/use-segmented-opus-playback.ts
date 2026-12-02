@@ -260,7 +260,15 @@ export function useSegmentedOpusPlayback(input: {
           return;
         }
         const serverNowMs = getRoomPlaybackClockNowMs();
-        const audioContextState = roomAudioOutput.getSharedAudioContext()?.state ?? null;
+        let audioContextState = roomAudioOutput.getSharedAudioContext()?.state ?? null;
+
+        if (runtime.audioUnlocked && audioContextState !== "running") {
+          await roomAudioOutput.resumeSharedAudioContext();
+          if (cancelled || generation !== playbackGenerationRef.current) {
+            return;
+          }
+          audioContextState = roomAudioOutput.getSharedAudioContext()?.state ?? null;
+        }
 
         if (!runtime.audioUnlocked || audioContextState !== "running") {
           if (cancelled || generation !== playbackGenerationRef.current) {
@@ -283,7 +291,7 @@ export function useSegmentedOpusPlayback(input: {
           manifest: currentPlaybackAsset,
           playback: currentPlayback,
           serverNowMs,
-          volume: runtime.volume,
+          volume: runtime.volume * (roomAudioOutput.getSystemAudioScale?.() ?? 1),
           loudnessGainDb: runtime.loudnessGainDb,
           broadcast: true,
           getUnit: (unitIndex, signal) => getPlayableAssetUnit(
@@ -385,7 +393,7 @@ export function useSegmentedOpusPlayback(input: {
   ]);
 
   useEffect(() => {
-    engineRef.current?.setVolume(volume);
+    engineRef.current?.setVolume(volume * (roomAudioOutput.getSystemAudioScale?.() ?? 1));
   }, [volume]);
 
   useEffect(() => {

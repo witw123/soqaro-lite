@@ -1,9 +1,9 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useRef, useState, type Dispatch } from "react";
 import type {
+  AuthSession,
   BilibiliTrackCandidate,
-  GuestSession,
   QqMusicTrackCandidate,
   NeteaseTrackCandidate,
   RoomSnapshot,
@@ -26,6 +26,7 @@ import {
   toCachedLibraryFile
 } from "@/features/library/cache-library";
 import { resolveProviderTrackSource } from "@/features/library/provider-track-identity";
+import { getAppSettings } from "@/features/settings/settings-store";
 import {
   buildLocalAudioFileName,
   chooseLocalAudioDirectory,
@@ -86,7 +87,7 @@ export {
 } from "@/features/library/cache-library";
 
 export function useTrackUploads(options: {
-  activeSession: GuestSession | null;
+  activeSession: AuthSession | null;
   roomSnapshot: RoomSnapshot | null;
   dispatchRoomStateEvent: Dispatch<RoomStateEvent>;
   setStatusMessage: (message: string) => void;
@@ -185,6 +186,7 @@ export function useTrackUploads(options: {
     activeSession,
     cacheLibraryVersion,
     cacheLibraryTracksRef,
+    inFlightUploadHashesRef,
     roomCatalogKey,
     roomSnapshot,
     roomTrackIdsKey,
@@ -209,8 +211,7 @@ export function useTrackUploads(options: {
     refreshCacheLibrary,
     roomSnapshot,
     setStatusMessage,
-    setUploadedTracks,
-    uploadedTracks
+    setUploadedTracks
   });
 
   const importCachedTrack = useCallback(async (cachedTrack: CachedLibraryTrack) => {
@@ -313,11 +314,12 @@ export function useTrackUploads(options: {
             ? "哔哩哔哩"
             : "QQ 音乐";
         setStatusMessage(`正在从${providerName}下载《${track.title}》...`);
+        const preferredQuality = getAppSettings().playback.preferredAudioQuality;
         const downloaded = track.sourceRef.provider === "netease"
-          ? await soqaroApi.downloadNeteaseTrack(track.sourceRef.trackId, "exhigh")
+          ? await soqaroApi.downloadNeteaseTrack(track.sourceRef.trackId, preferredQuality)
           : track.sourceRef.provider === "bilibili"
             ? await soqaroApi.downloadBilibiliTrack(track.sourceRef.trackId)
-            : await soqaroApi.downloadQqMusicTrack(track.sourceRef.trackId, "exhigh");
+            : await soqaroApi.downloadQqMusicTrack(track.sourceRef.trackId, preferredQuality);
         const downloadedMimeType = normalizeLocalAudioMimeType(downloaded.contentType);
         file = new File(
           [downloaded.blob],
@@ -425,8 +427,22 @@ export function useTrackUploads(options: {
   }, [refreshCacheLibrary, setStatusMessage]);
 
   useEffect(() => {
-    void refreshCacheLibrary();
+    let initialRefreshTimer: number | null = null;
+    if (
+      typeof document !== "undefined" &&
+      document.documentElement.dataset?.roomTransition
+    ) {
+      initialRefreshTimer = window.setTimeout(() => {
+        initialRefreshTimer = null;
+        void refreshCacheLibrary();
+      }, 260);
+    } else {
+      void refreshCacheLibrary();
+    }
     const refreshWhenActive = () => {
+      if (inFlightUploadHashesRef.current.size > 0) {
+        return;
+      }
       if (document.visibilityState === "visible") {
         void refreshCacheLibrary();
       }
@@ -449,6 +465,9 @@ export function useTrackUploads(options: {
     window.addEventListener("storage", refreshWhenPlaylistStorageChanges);
     document.addEventListener("visibilitychange", refreshWhenActive);
     return () => {
+      if (initialRefreshTimer !== null) {
+        window.clearTimeout(initialRefreshTimer);
+      }
       window.clearInterval(refreshInterval);
       window.removeEventListener("focus", refreshWhenActive);
       window.removeEventListener(playlistsChangedEventName, refreshWhenPlaylistsChange);

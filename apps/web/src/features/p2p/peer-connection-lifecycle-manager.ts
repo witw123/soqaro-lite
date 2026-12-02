@@ -185,7 +185,7 @@ export class PeerConnectionLifecycleManager {
   private readonly statsSampler: PeerStatsSampler;
   private readonly localPeerId: string;
   private readonly autoReconnect: boolean;
-  private readonly iceServers: IceServerConfig[];
+  private iceServers: IceServerConfig[];
   private readonly resolveConnectionConfig?: PeerConnectionLifecycleManagerInput["resolveConnectionConfig"];
   private readonly signaling: SignalingTransport;
   private readonly bindChannelCallback: PeerConnectionLifecycleManagerInput["bindChannel"];
@@ -894,6 +894,27 @@ export class PeerConnectionLifecycleManager {
     }
 
     return this.recreatePeerNow(peerId, entry, { forceInitiate: true });
+  }
+
+  /** Updates the ICE server list in place for active and future peer connections. */
+  updateIceServers(nextIceServers: IceServerConfig[]) {
+    this.iceServers = nextIceServers;
+    for (const [peerId, entry] of this.peerConnections.allEntries()) {
+      if (entry.releasing) {
+        continue;
+      }
+      try {
+        entry.connection.setConfiguration?.(
+          buildPeerConnectionConfig({
+            peerId,
+            iceServers: this.iceServers,
+            resolveConnectionConfig: this.resolveConnectionConfig
+          })
+        );
+      } catch {
+        // Ignore browser restrictions on active connections; new connections still use updated iceServers.
+      }
+    }
   }
 
   async restartIce(peerId: string) {
@@ -2016,15 +2037,10 @@ export class PeerConnectionLifecycleManager {
     // for diagnostics and recovery, but must not make a playing room silently
     // change its audio quality from one stats window to the next.
     if (localSourceIsActive && entry.audioSender) {
-      entry.adaptiveAudioMaxBitrateKbps = null;
       const stableBitrateKbps = this.resolveLocalAudioBitrateKbps();
       if (entry.appliedAudioBitrateKbps !== stableBitrateKbps) {
         void this.applyAudioSenderParameters(entry.audioSender, stableBitrateKbps);
       }
-    } else if (entry.adaptiveAudioMaxBitrateKbps !== null) {
-      // The local source is no longer sending to this peer; drop the override
-      // so the next reconcile returns to the stable room target.
-      entry.adaptiveAudioMaxBitrateKbps = null;
     }
     const reason = (
       (receivePacketOutage && state.noPacketWindows >= mediaNoReceiveRecoveryWindows) ||

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { LocalPlayerProvider } from "@/features/playback/local-player-context";
@@ -17,14 +17,16 @@ import { AppPersistentPlayer } from "@/components/bottom-player/AppPersistentPla
 import { resolvePlaybackOwnership } from "@/features/playback/playback-ownership";
 import { useSessionIdentity } from "@/features/session/use-session-identity";
 import { WorkspaceQueryProvider } from "@/features/workspace/workspace-query-provider";
+import { AppRouteShell } from "./AppRouteShell";
 import { StorageRootGate } from "./StorageRootGate";
 
 // 房间运行时(实时引擎/P2P/音频编码)体量很大且只在进房后渲染,
-// 动态加载让落地页/发现页/登录页等无需下载这 ~1MB 的运行时。
+// 动态加载让落地页/发现页/登录页等无需首屏下载这 ~1MB 的运行时。
 const SoqaroApp = dynamic(
   () => import("@/components/soqaro-app").then((mod) => mod.SoqaroApp),
   { ssr: false }
 );
+
 const DesktopLyricsOverlay = dynamic(
   () => import("@/components/desktop-lyrics").then((mod) => mod.DesktopLyricsOverlay),
   { ssr: false }
@@ -35,6 +37,7 @@ export function PersistentRoomRuntime({ children }: { children: ReactNode }) {
 }
 
 function RoomRuntime({ children }: { children: ReactNode }) {
+  const [hasMounted, setHasMounted] = useState(false);
   const pathname = usePathname();
   const isLyricsWindow =
     pathname === "/desktop-lyrics" ||
@@ -44,6 +47,21 @@ function RoomRuntime({ children }: { children: ReactNode }) {
     sessionStorageKey: "soqaro-session",
     initialStatusMessage: ""
   });
+
+  useEffect(() => {
+    setHasMounted(true);
+    // 水合完成后空闲时预热运行时分块，既不影响初次水合又保证进房迅速
+    const prewarm = () => {
+      void import("@/components/soqaro-app");
+    };
+    if (typeof window !== "undefined") {
+      if ("requestIdleCallback" in window && typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(prewarm, { timeout: 2000 });
+      } else {
+        setTimeout(prewarm, 500);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     if (isCapacitorRuntime()) {
@@ -77,20 +95,13 @@ function RoomRuntime({ children }: { children: ReactNode }) {
     };
   }, [isLyricsWindow]);
 
-  const [searchQuery, setSearchQuery] = useState(() => (typeof window !== "undefined" ? window.location.search : ""));
-  useEffect(() => {
-    const updateSearch = () => setSearchQuery(window.location.search);
-    updateSearch();
-    window.addEventListener("popstate", updateSearch);
-    return () => window.removeEventListener("popstate", updateSearch);
-  }, [pathname]);
-
-  const currentSearch = typeof window !== "undefined" && window.location.search ? window.location.search : searchQuery;
-  const searchParams = useMemo(() => new URLSearchParams(currentSearch), [currentSearch]);
-
   const { owner, routeRoomId, runtimeRoomId } = resolvePlaybackOwnership(
-    pathname, awayRoomId, isLyricsWindow, searchParams
+    pathname, awayRoomId, isLyricsWindow
   );
+  const isWorkspaceRoute = Boolean(
+    pathname && (pathname === "/rooms" || pathname === "/app" || pathname.startsWith("/app/"))
+  );
+  const shouldMountAppShell = !isLyricsWindow && (isWorkspaceRoute || Boolean(routeRoomId));
   const { result: updateResult, isPromptOpen: isUpdatePromptOpen, dismissPrompt: dismissUpdatePrompt } = useAppUpdate({
     autoCheck: !isLyricsWindow
   });
@@ -99,9 +110,15 @@ function RoomRuntime({ children }: { children: ReactNode }) {
     <DesktopLyricsProvider activeSource={owner}>
       <WorkspaceQueryProvider key={activeSession?.userId ?? "anonymous"}>
         <LocalPlayerProvider active={owner === "local"}>
-          {children}
+          {shouldMountAppShell ? (
+            <AppRouteShell active={isWorkspaceRoute} pathname={pathname}>
+              {isWorkspaceRoute ? children : null}
+            </AppRouteShell>
+          ) : (
+            children
+          )}
           {owner === "local" ? <AppPersistentPlayer /> : null}
-          {runtimeRoomId ? (
+          {hasMounted && runtimeRoomId ? (
             <SoqaroApp
               key={runtimeRoomId}
               backgroundOnly={!routeRoomId}

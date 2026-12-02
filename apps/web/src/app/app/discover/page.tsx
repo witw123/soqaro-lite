@@ -1,6 +1,6 @@
 import { DiscoverPage } from "@/components/discovery";
 
-export const dynamic = "force-static";
+export const revalidate = 0;
 
 export default function DiscoverRoute() {
   return <DiscoverPage />;

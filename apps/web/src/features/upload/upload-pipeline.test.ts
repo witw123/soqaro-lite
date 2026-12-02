@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { TrackMeta } from "@soqaro/shared";
 import type { UploadedTrack } from "@/features/library/audio-utils";
 import {
@@ -51,6 +51,30 @@ describe("processSelectedTrackFiles", () => {
     });
 
     expect(payload.artworkUrl).toBeNull();
+  });
+
+  it("strips unsafe or unsupported artwork URLs while keeping safe URLs", () => {
+    const bmpPayload = buildRegisterTrackPayload({
+      ...buildTrack("draft", "hash"),
+      artworkUrl: "data:image/bmp;base64,AAAA"
+    });
+    const xssPayload = buildRegisterTrackPayload({
+      ...buildTrack("draft", "hash"),
+      artworkUrl: "javascript:alert(1)"
+    });
+    const safeJpegPayload = buildRegisterTrackPayload({
+      ...buildTrack("draft", "hash"),
+      artworkUrl: "data:image/jpeg;base64,AAAA"
+    });
+    const safeHttpsPayload = buildRegisterTrackPayload({
+      ...buildTrack("draft", "hash"),
+      artworkUrl: "https://cdn.example.com/cover.jpg"
+    });
+
+    expect(bmpPayload.artworkUrl).toBeNull();
+    expect(xssPayload.artworkUrl).toBeNull();
+    expect(safeJpegPayload.artworkUrl).toBe("data:image/jpeg;base64,AAAA");
+    expect(safeHttpsPayload.artworkUrl).toBe("https://cdn.example.com/cover.jpg");
   });
 
   it("keeps local artwork when persisting after server registration", async () => {
@@ -128,8 +152,6 @@ describe("processSelectedTrackFiles", () => {
 
     expect(Object.keys(result.uploads)).toEqual(["track_new"]);
     expect(result.uploads.track_new).toEqual({
-      file: newFile,
-      objectUrl: "blob:new.flac",
       origin: "live-upload"
     });
     expect(result.registeredTracks).toEqual([registeredTrack]);
@@ -137,7 +159,7 @@ describe("processSelectedTrackFiles", () => {
     expect(registeredPayloads).toEqual(["room_1:hash_new"]);
     expect(persistedTracks).toEqual(["room_1:track_new"]);
     expect(readyTracks).toEqual(["track_new"]);
-    expect(revokedUrls).toEqual(["blob:existing.flac", "blob:busy.flac"]);
+    expect(revokedUrls).toEqual(["blob:new.flac", "blob:existing.flac", "blob:busy.flac"]);
     expect([...inFlightUploadHashes]).toEqual(["user_1:hash_busy"]);
   });
 
@@ -199,6 +221,35 @@ describe("processSelectedTrackFiles", () => {
     })).rejects.toThrow("encoder failed");
 
     expect(revokedUrls).toEqual(["blob:broken.wav"]);
+  });
+
+  it("stops processing remaining files when signal is aborted", async () => {
+    const file1 = new File(["1"], "1.flac", { type: "audio/flac" });
+    const file2 = new File(["2"], "2.flac", { type: "audio/flac" });
+    const controller = new AbortController();
+    const processedFiles: string[] = [];
+
+    const result = await processSelectedTrackFiles({
+      files: [file1, file2],
+      signal: controller.signal,
+      activeSession: { userId: "user_1", nickname: "Host" },
+      roomId: "room_1",
+      roomTracks: [],
+      inFlightUploadHashes: new Set(),
+      createObjectUrl: () => "blob:test",
+      revokeObjectUrl: () => undefined,
+      buildTrackMeta: async (file) => {
+        processedFiles.push(file.name);
+        controller.abort(); // cancel immediately after first
+        return { ...buildTrack("track_1", "hash_1"), artworkUrl: null };
+      },
+      buildRegisterTrackPayload: () => ({}),
+      registerTrack: async () => buildTrack("track_1", "hash_1"),
+      persistTrackIntoLibrary: async () => undefined
+    });
+
+    expect(processedFiles).toEqual(["1.flac"]);
+    expect(result.importedCount).toBe(1);
   });
 });
 

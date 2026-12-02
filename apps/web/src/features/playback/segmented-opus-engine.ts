@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import type { AudioAssetUnitRecord } from "@/features/library/indexeddb";
 import type { GaplessTransition, PlaybackAssetManifest, PlaybackSnapshot } from "@soqaro/shared";
@@ -64,7 +64,7 @@ export class SegmentedOpusEngine {
   private wasmDecoder: import("ogg-opus-decoder").OggOpusDecoder | null = null;
   private mixBus: GainNode | null = null;
   private playbackGate: GainNode | null = null;
-  private limiter: DynamicsCompressorNode | null = null;
+  private limiter: WaveShaperNode | null = null;
   private loudnessGain: GainNode | null = null;
   private masterGain: GainNode | null = null;
   private broadcastGain: GainNode | null = null;
@@ -199,9 +199,15 @@ export class SegmentedOpusEngine {
       // Playback-order changes only bump the room revision, so keep audio
       // already scheduled for the current timeline intact.
       const pendingTransition = this.pendingTransition;
+      const promotedPrefix = `${input.manifest.assetId}:${timelineId}:`;
       const canPromoteGapless = pendingTransition?.assetId === input.manifest.assetId &&
-        pendingTransition.transitionAt === timelineId;
-      if (canPromoteGapless) {
+        pendingTransition.transitionAt === timelineId &&
+        (
+          [...this.scheduled.keys()].some((key) => key.startsWith(promotedPrefix)) ||
+          [...this.completed].some((key) => key.startsWith(promotedPrefix))
+        );
+      if (canPromoteGapless && pendingTransition) {
+        this.prunePromotedTimelineState(input.manifest.assetId, timelineId, timelineKey);
         this.timelineKey = timelineKey;
         this.contextAnchorTime = pendingTransition.contextTime;
         this.playbackAnchorPositionMs = 0;
@@ -242,9 +248,13 @@ export class SegmentedOpusEngine {
     let roomPositionMs = currentRoomClock.positionMs;
     let currentIndex = playbackUnitIndexAt(input.manifest, roomPositionMs);
     this.pruneDecodedCache(input.manifest.assetId, currentIndex, input.manifest.segmentDurationMs);
+    const currentTimelinePrefix = `${input.manifest.assetId}:${timelineId}:`;
+    const hasScheduledCurrentTimeline = [...this.scheduled.keys()].some((key) =>
+      key.startsWith(currentTimelinePrefix)
+    );
     if (
       roomPositionMs >= input.manifest.durationMs &&
-      this.scheduled.size === 0 &&
+      !hasScheduledCurrentTimeline &&
       this.completed.has(timelineUnitKey(
         input.manifest.assetId,
         timelineId,
@@ -316,6 +326,13 @@ export class SegmentedOpusEngine {
       context
     );
     if (contiguousUnits.length < requiredUnits) {
+      const hasScheduledCurrentNow = [...this.scheduled.keys()].some((key) =>
+        key.startsWith(currentTimelinePrefix)
+      );
+      if (roomPositionMs >= input.manifest.durationMs && !hasScheduledCurrentNow) {
+        this.sourceHealth = "source-ended";
+        return { state: "ended" as const, bufferedUnits: 0 };
+      }
       if (this.timelineStarted && hasSafeScheduledAudio) {
         this.updateSourceHealth();
         return {
@@ -749,6 +766,14 @@ export class SegmentedOpusEngine {
       }
     }).finally(() => {
       queue!.running = false;
+      if (this.destroyed || this.timelineKey !== timelineKey) {
+        queue!.units.clear();
+        queue!.decoded.clear();
+        if (this.aheadQueues.get(timelineKey) === queue) {
+          this.aheadQueues.delete(timelineKey);
+        }
+        return;
+      }
       if (
         this.aheadQueues.get(timelineKey) === queue &&
         queue!.units.size === 0 &&
@@ -1082,15 +1107,12 @@ export class SegmentedOpusEngine {
     this.playbackGate = context.createGain();
     this.playbackGate.gain.value = 0;
     this.mixBus.connect(this.playbackGate);
-    this.limiter = typeof context.createDynamicsCompressor === "function"
-      ? context.createDynamicsCompressor()
+    // Use a memoryless soft-clipping curve strictly linear below 0.98 (-0.17 dBFS)
+    // instead of a DynamicsCompressorNode, avoiding beat-by-beat gain pumping.
+    this.limiter = typeof context.createWaveShaper === "function"
+      ? createTransparentSafetyLimiter(context)
       : null;
     if (this.limiter) {
-      this.limiter.threshold.value = -1;
-      this.limiter.knee.value = 0;
-      this.limiter.ratio.value = 20;
-      this.limiter.attack.value = 0.003;
-      this.limiter.release.value = 0.05;
       if (typeof context.createAnalyser === "function") {
         this.limiterInputAnalyser = context.createAnalyser();
         this.limiterInputAnalyser.fftSize = 1024;
@@ -1313,6 +1335,26 @@ export class SegmentedOpusEngine {
     }
   }
 
+  private prunePromotedTimelineState(
+    assetId: string,
+    timelineId: string,
+    activeTimelineKey: string
+  ) {
+    for (const [queuedTimelineKey, queue] of this.aheadQueues.entries()) {
+      if (queuedTimelineKey !== activeTimelineKey) {
+        queue.units.clear();
+        queue.decoded.clear();
+        this.aheadQueues.delete(queuedTimelineKey);
+      }
+    }
+    const activeCompletedPrefix = `${assetId}:${timelineId}:`;
+    for (const completedKey of this.completed) {
+      if (!completedKey.startsWith(activeCompletedPrefix)) {
+        this.completed.delete(completedKey);
+      }
+    }
+  }
+
   private resetTimeline(options: { preserveCache?: boolean } = {}) {
     this.stopScheduledSources();
     this.aheadQueues.clear();
@@ -1380,6 +1422,29 @@ function normalizeGainDb(value: number) {
     return 1;
   }
   return Math.min(4, Math.max(0.063, 10 ** (value / 20)));
+}
+
+const SAFETY_LIMITER_LINEAR_CEILING = 0.98;
+const SAFETY_LIMITER_CURVE_SIZE = 4097;
+
+function createTransparentSafetyLimiter(context: AudioContext): WaveShaperNode {
+  const shaper = context.createWaveShaper();
+  const curve = new Float32Array(SAFETY_LIMITER_CURVE_SIZE);
+  const head = 1 - SAFETY_LIMITER_LINEAR_CEILING;
+  const midpoint = (SAFETY_LIMITER_CURVE_SIZE - 1) / 2;
+  for (let i = 0; i < SAFETY_LIMITER_CURVE_SIZE; i += 1) {
+    const x = (i - midpoint) / midpoint;
+    const absX = Math.abs(x);
+    if (absX <= SAFETY_LIMITER_LINEAR_CEILING) {
+      curve[i] = x;
+    } else {
+      const excess = (absX - SAFETY_LIMITER_LINEAR_CEILING) / head;
+      curve[i] = Math.sign(x) * (SAFETY_LIMITER_LINEAR_CEILING + head * Math.tanh(excess));
+    }
+  }
+  shaper.curve = curve;
+  shaper.oversample = "2x";
+  return shaper;
 }
 
 function unitKey(assetId: string, unitIndex: number) {

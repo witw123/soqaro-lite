@@ -10,12 +10,20 @@ import {
 } from "@/features/room/playback/playback-barrier";
 import {
   alignLocalAudioToRoom,
+  canClientAdvanceAtTrackEnd,
   resolveCacheReadinessReport,
   hasCurrentLocalAudio,
+  isNativeLocalAudioAtNaturalEnd,
+  isTruncatedNativeLocalAudio,
   resolveLocalAudioTimelineKey,
+  resolvePlaybackEndedTimelineKey,
   resolveRoomAudioPath,
   resolveRoomAudioPositionMs,
+  resolveRoomProviderCachePlan,
   resolveRemoteAudioTimelineKey,
+  resolveVisibleMediaPlayback,
+  shouldAcceptNativeLocalAudioEnded,
+  shouldAttemptPlaybackEndedAdvance,
   shouldDisableSourcePlayback,
   shouldSkipUnavailableStreamingTrack,
   shouldWaitForLocalAudioContext
@@ -506,5 +514,434 @@ describe("native local audio timeline", () => {
         resumeAtMs: null
       })
     );
+  });
+});
+
+describe("room provider cache and offline auto-load plan", () => {
+  function buildTrack(complete = true) {
+    return {
+      id: "track-1",
+      title: "Demo",
+      artist: "Artist",
+      album: null,
+      durationMs: 180_000,
+      bitrate: 320_000,
+      sizeBytes: 4_000_000,
+      fileHash: "a".repeat(64),
+      artworkUrl: null,
+      ownerSessionId: "owner-1",
+      ownerNickname: "Owner",
+      sourceType: "netease" as const,
+      sourceRef: { provider: "netease" as const, trackId: "10086" },
+      ...(complete
+        ? {
+            originalAsset: {
+              assetId: "1".repeat(64),
+              kind: "original" as const,
+              fileHash: "a".repeat(64),
+              mimeType: "audio/mpeg",
+              sizeBytes: 4_000_000,
+              unitSize: 1_048_576,
+              unitCount: 4,
+              merkleRoot: "2".repeat(64)
+            },
+            playbackAsset: {
+              assetId: "3".repeat(64),
+              kind: "playback" as const,
+              sourceFileHash: "a".repeat(64),
+              profileId: "opus-music-v4" as const,
+              codec: "opus" as const,
+              container: "audio/ogg" as const,
+              sampleRate: 48_000 as const,
+              channels: 2 as const,
+              bitrate: 256_000 as const,
+              durationMs: 180_000,
+              segmentDurationMs: 2_000 as const,
+              seekPrerollMs: 80 as const,
+              unitCount: 90,
+              merkleRoot: "4".repeat(64),
+              encoder: { name: "@audio/opus-encode" as const, version: "3.4.0" as const }
+            }
+          }
+        : {})
+    };
+  }
+
+  function buildSnapshot(presenceState: "online" | "offline" = "online", status: "playing" | "paused" = "playing") {
+    return {
+      room: {
+        id: "room-1",
+        playback: {
+          currentTrackId: "track-1",
+          sourceSessionId: "owner-1",
+          status,
+          mediaEpoch: 1,
+          playbackRevision: 1,
+          positionMs: 0,
+          startedAt: "2026-07-22T00:00:10.000Z",
+          startAt: "2026-07-22T00:00:10.000Z"
+        },
+        members: [
+          {
+            id: "owner-1",
+            presenceState
+          }
+        ]
+      }
+    } as never;
+  }
+
+  it("enables provider caching when fullyCachedPlayback is on and source member is online even if preventOfflineAutoLoad is on", () => {
+    expect(resolveRoomProviderCachePlan({
+      sharedCacheEnabled: true,
+      segmentedStreamEnabled: true,
+      streamingOnlyPlayback: false,
+      fullyCachedPlayback: true,
+      preventOfflineAutoLoad: true,
+      isCurrentSource: false,
+      roomSnapshot: buildSnapshot("online"),
+      track: buildTrack(true)
+    })).toEqual({
+      mode: "provider-cache",
+      source: { provider: "netease", trackId: "10086", label: "网易云音乐" },
+      isSourceMemberOffline: false
+    });
+  });
+
+  it("auto-caches when source member is offline and preventOfflineAutoLoad is false", () => {
+    expect(resolveRoomProviderCachePlan({
+      sharedCacheEnabled: true,
+      segmentedStreamEnabled: true,
+      streamingOnlyPlayback: false,
+      fullyCachedPlayback: false,
+      preventOfflineAutoLoad: false,
+      isCurrentSource: false,
+      roomSnapshot: buildSnapshot("offline", "playing"),
+      track: buildTrack(false)
+    })).toEqual({
+      mode: "offline-fallback",
+      source: { provider: "netease", trackId: "10086", label: "网易云音乐" },
+      isSourceMemberOffline: true
+    });
+  });
+
+  it("blocks offline provider downloads when preventOfflineAutoLoad is true", () => {
+    expect(resolveRoomProviderCachePlan({
+      sharedCacheEnabled: true,
+      segmentedStreamEnabled: true,
+      streamingOnlyPlayback: false,
+      fullyCachedPlayback: true,
+      preventOfflineAutoLoad: true,
+      isCurrentSource: false,
+      roomSnapshot: buildSnapshot("offline", "playing"),
+      track: buildTrack(true)
+    })).toEqual({
+      mode: "none",
+      source: null,
+      isSourceMemberOffline: true
+    });
+  });
+
+  it("disables all provider caching and offline auto-loading in streamingOnlyPlayback mode", () => {
+    expect(resolveRoomProviderCachePlan({
+      sharedCacheEnabled: true,
+      segmentedStreamEnabled: true,
+      streamingOnlyPlayback: true,
+      fullyCachedPlayback: true,
+      preventOfflineAutoLoad: false,
+      isCurrentSource: false,
+      roomSnapshot: buildSnapshot("offline", "playing"),
+      track: buildTrack(true)
+    })).toEqual({
+      mode: "none",
+      source: null,
+      isSourceMemberOffline: true
+    });
+  });
+
+  it("defers duplicate provider download on current source while OPS assets are still preparing", () => {
+    expect(resolveRoomProviderCachePlan({
+      sharedCacheEnabled: true,
+      segmentedStreamEnabled: true,
+      streamingOnlyPlayback: false,
+      fullyCachedPlayback: true,
+      preventOfflineAutoLoad: false,
+      isCurrentSource: true,
+      roomSnapshot: buildSnapshot("online", "playing"),
+      track: buildTrack(false)
+    }).mode).toBe("none");
+
+    expect(resolveRoomProviderCachePlan({
+      sharedCacheEnabled: true,
+      segmentedStreamEnabled: true,
+      streamingOnlyPlayback: false,
+      fullyCachedPlayback: true,
+      preventOfflineAutoLoad: false,
+      isCurrentSource: true,
+      roomSnapshot: buildSnapshot("online", "playing"),
+      track: buildTrack(true)
+    }).mode).toBe("provider-cache");
+  });
+});
+
+describe("playback ended advance retry", () => {
+  it("falls back to startedAt when startAt is missing", () => {
+    expect(
+      resolvePlaybackEndedTimelineKey({
+        currentTrackId: "track-1",
+        mediaEpoch: 2,
+        startAt: null,
+        startedAt: "2026-07-22T00:00:10.000Z"
+      })
+    ).toBe("track-1:2:2026-07-22T00:00:10.000Z");
+  });
+
+  it("allows retry after cooldown when end advance fails transiently and blocks duplicates once completed", () => {
+    const timelineKey = "track-1:2:2026-07-22T00:00:10.000Z";
+    const initial = {
+      timelineKey: null,
+      inFlight: false,
+      completed: false,
+      lastAttemptAtMs: 0
+    };
+
+    expect(shouldAttemptPlaybackEndedAdvance(initial, timelineKey, 1_000)).toBe(true);
+
+    const inFlightState = {
+      timelineKey,
+      inFlight: true,
+      completed: false,
+      lastAttemptAtMs: 1_000
+    };
+    expect(shouldAttemptPlaybackEndedAdvance(inFlightState, timelineKey, 5_000)).toBe(false);
+
+    const failedState = {
+      timelineKey,
+      inFlight: false,
+      completed: false,
+      lastAttemptAtMs: 1_000
+    };
+    expect(shouldAttemptPlaybackEndedAdvance(failedState, timelineKey, 2_000)).toBe(false);
+    expect(shouldAttemptPlaybackEndedAdvance(failedState, timelineKey, 3_500)).toBe(true);
+
+    const completedState = {
+      timelineKey,
+      inFlight: false,
+      completed: true,
+      lastAttemptAtMs: 3_500
+    };
+    expect(shouldAttemptPlaybackEndedAdvance(completedState, timelineKey, 10_000)).toBe(false);
+    expect(
+      shouldAttemptPlaybackEndedAdvance(
+        completedState,
+        "track-1:2:2026-07-22T00:03:10.000Z",
+        10_000
+      )
+    ).toBe(true);
+  });
+});
+
+describe("native local audio natural end and advance permission", () => {
+  it("detects natural track end with VBR metadata tolerance and ignores timeline switches", () => {
+    expect(isNativeLocalAudioAtNaturalEnd({
+      status: "playing",
+      audioEnded: true,
+      shouldForceSync: false,
+      elementDurationSeconds: 180,
+      targetPositionSeconds: 178.5
+    })).toBe(true);
+
+    expect(isNativeLocalAudioAtNaturalEnd({
+      status: "playing",
+      audioEnded: true,
+      shouldForceSync: true,
+      elementDurationSeconds: 180,
+      targetPositionSeconds: 0
+    })).toBe(false);
+
+    expect(isNativeLocalAudioAtNaturalEnd({
+      status: "playing",
+      audioEnded: true,
+      shouldForceSync: false,
+      elementDurationSeconds: 180,
+      targetPositionSeconds: 175
+    })).toBe(false);
+
+    expect(isNativeLocalAudioAtNaturalEnd({
+      status: "playing",
+      audioEnded: true,
+      shouldForceSync: false,
+      elementDurationSeconds: 0,
+      targetPositionSeconds: 0
+    })).toBe(true);
+  });
+
+  it("allows track-end client advance for source or offline fallback except non-host members in request/radio rooms", () => {
+    expect(canClientAdvanceAtTrackEnd({
+      isCurrentSource: true,
+      isSourceMemberOffline: false,
+      roomSnapshot: { room: { roomType: "interactive", hostId: "host-1" } } as never,
+      activeSessionId: "member-1"
+    })).toBe(true);
+
+    expect(canClientAdvanceAtTrackEnd({
+      isCurrentSource: false,
+      isSourceMemberOffline: true,
+      roomSnapshot: { room: { roomType: "interactive", hostId: "host-1" } } as never,
+      activeSessionId: "member-1"
+    })).toBe(true);
+
+    expect(canClientAdvanceAtTrackEnd({
+      isCurrentSource: false,
+      isSourceMemberOffline: true,
+      roomSnapshot: { room: { roomType: "radio", hostId: "host-1" } } as never,
+      activeSessionId: "member-1"
+    })).toBe(false);
+
+    expect(canClientAdvanceAtTrackEnd({
+      isCurrentSource: true,
+      isSourceMemberOffline: false,
+      roomSnapshot: { room: { roomType: "request", hostId: "host-1" } } as never,
+      activeSessionId: "host-1"
+    })).toBe(true);
+
+    expect(canClientAdvanceAtTrackEnd({
+      isCurrentSource: false,
+      isSourceMemberOffline: false,
+      roomSnapshot: { room: { roomType: "interactive", hostId: "host-1" } } as never,
+      activeSessionId: "host-1"
+    })).toBe(false);
+  });
+});
+
+describe("media playback identity scoping and native ended guards", () => {
+  it("drops stale ended state synchronously across track switches, single loops, and cache handoffs", () => {
+    const trackAEnded = {
+      state: "ended" as const,
+      bufferedMs: 0,
+      ownedUnitCount: 0,
+      totalUnitCount: 90,
+      audioContextState: "running" as const,
+      lastError: null,
+      playbackIdentity: "track-a:1:playing:2026-07-22T00:00:00.000Z:playing:no-hold:no-resume"
+    };
+
+    expect(
+      resolveVisibleMediaPlayback(
+        trackAEnded,
+        "track-a:1:playing:2026-07-22T00:00:00.000Z:playing:no-hold:no-resume"
+      )
+    ).toEqual(trackAEnded);
+
+    expect(
+      resolveVisibleMediaPlayback(
+        trackAEnded,
+        "track-b:2:playing:2026-07-22T00:03:00.000Z:playing:no-hold:no-resume"
+      )
+    ).toMatchObject({
+      state: "idle",
+      playbackIdentity: "track-b:2:playing:2026-07-22T00:03:00.000Z:playing:no-hold:no-resume"
+    });
+
+    expect(
+      resolveVisibleMediaPlayback(
+        trackAEnded,
+        "track-a:1:playing:2026-07-22T00:03:00.000Z:playing:no-hold:no-resume"
+      )
+    ).toMatchObject({
+      state: "idle",
+      playbackIdentity: "track-a:1:playing:2026-07-22T00:03:00.000Z:playing:no-hold:no-resume"
+    });
+
+    expect(resolveVisibleMediaPlayback(trackAEnded, null)).toMatchObject({
+      state: "idle",
+      playbackIdentity: null
+    });
+  });
+
+  it("accepts natural end only when the active audio element and timeline match", () => {
+    const baseInput = {
+      usesNativeLocalAudio: true,
+      status: "playing" as const,
+      playbackTrackId: "track-a",
+      currentTrackId: "track-a",
+      activeLocalAudioKey: "track-a:hash-a",
+      boundObjectUrlKey: "track-a:hash-a",
+      boundObjectUrl: "blob:track-a",
+      audioSrc: "blob:track-a",
+      readyKey: "track-a:hash-a",
+      appliedTimelineKey: "track-a:1:playing:t1:playing:no-hold:no-resume",
+      expectedTimelineKey: "track-a:1:playing:t1:playing:no-hold:no-resume",
+      elementDurationSeconds: 180,
+      targetPositionSeconds: 179.5
+    };
+
+    expect(shouldAcceptNativeLocalAudioEnded(baseInput)).toBe(true);
+
+    expect(
+      shouldAcceptNativeLocalAudioEnded({
+        ...baseInput,
+        activeLocalAudioKey: "track-b:hash-b",
+        playbackTrackId: "track-b",
+        currentTrackId: "track-b"
+      })
+    ).toBe(false);
+
+    expect(
+      shouldAcceptNativeLocalAudioEnded({
+        ...baseInput,
+        expectedTimelineKey: "track-a:1:playing:t2:playing:no-hold:no-resume"
+      })
+    ).toBe(false);
+
+    expect(
+      shouldAcceptNativeLocalAudioEnded({
+        ...baseInput,
+        targetPositionSeconds: 42
+      })
+    ).toBe(false);
+
+    expect(
+      shouldAcceptNativeLocalAudioEnded({
+        ...baseInput,
+        readyKey: null
+      })
+    ).toBe(false);
+
+    expect(
+      shouldAcceptNativeLocalAudioEnded({
+        ...baseInput,
+        elementDurationSeconds: 30.04,
+        targetPositionSeconds: 30.04,
+        trackDurationMs: 242_626
+      })
+    ).toBe(false);
+  });
+
+  it("detects 30s/45s VIP trial previews as truncated while permitting normal VBR variance", () => {
+    expect(
+      isTruncatedNativeLocalAudio({
+        audioDurationSeconds: 30.04,
+        trackDurationMs: 242_626
+      })
+    ).toBe(true);
+    expect(
+      isTruncatedNativeLocalAudio({
+        audioDurationSeconds: 45.03,
+        trackDurationMs: 366_640
+      })
+    ).toBe(true);
+    expect(
+      isTruncatedNativeLocalAudio({
+        audioDurationSeconds: 240.5,
+        trackDurationMs: 242_626
+      })
+    ).toBe(false);
+    expect(
+      isTruncatedNativeLocalAudio({
+        audioDurationSeconds: 30,
+        trackDurationMs: 45_000
+      })
+    ).toBe(false);
   });
 });

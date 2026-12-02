@@ -11,12 +11,11 @@ import {
 import type {
   AuthSession,
   IceConfigResponse,
-  RoomSnapshot,
-  RoomPlaybackReadinessPayload
+  RoomSnapshot
 } from "@soqaro/shared";
 import type { Route } from "next";
 import type { RoomSocket } from "@/lib/network/ws-client";
-import type { P2PMesh, RemoteAudioTrackListener } from "@/features/p2p";
+import { getWebRTCIceServers, type P2PMesh, type RemoteAudioTrackListener } from "@/features/p2p";
 import type { RoomStateEvent } from "@/features/room/room-state-reducer";
 import type { PeerDiagnosticRecorder } from "@/features/p2p/use-peer-diagnostics";
 import { createRoomSnapshotResyncController, type RoomSnapshotResyncReason } from "@/features/room/room-snapshot-resync";
@@ -44,7 +43,6 @@ import {
   resolvePlaybackRecoveryDropReason,
   useRoomPlaybackConnectionCoordinator
 } from "./use-room-playback-connection-coordinator";
-import type { RoomRecoveryState } from "./room-runtime-types";
 
 export { shouldAcceptIncomingPeerSignal };
 export { isCurrentPlaybackSourceDevice } from "@/features/playback/playback-source-identity";
@@ -90,10 +88,8 @@ type UseRoomRuntimeInput = {
   currentRoomRef: MutableRefObject<RoomSnapshot | null>;
   peerId: string;
   setPeerId: Dispatch<SetStateAction<string>>;
-  connectedPeers: string[];
   setConnectedPeers: Dispatch<SetStateAction<string[]>>;
   setMediaConnectedPeers: Dispatch<SetStateAction<string[]>>;
-  setPlaybackReadiness: Dispatch<SetStateAction<RoomPlaybackReadinessPayload[]>>;
   suppressRoomRecovery: boolean;
   setSuppressRoomRecovery: Dispatch<SetStateAction<boolean>>;
   setIsRecoveringRoom: Dispatch<SetStateAction<boolean>>;
@@ -105,21 +101,13 @@ type UseRoomRuntimeInput = {
   setIceConfigResolved: Dispatch<SetStateAction<boolean>>;
   isPageVisible: boolean;
   setIsPageVisible: Dispatch<SetStateAction<boolean>>;
-  schedulerMode: "normal" | "conservative" | "idle";
-  setSchedulerMode: Dispatch<SetStateAction<"normal" | "conservative" | "idle">>;
-  bufferHealth: "healthy" | "low" | "critical";
-  audioUnlocked: boolean;
-  roomRecoveryState: RoomRecoveryState;
-  setRoomRecoveryState: Dispatch<SetStateAction<RoomRecoveryState>>;
   recordPeerDiagnostic: PeerDiagnosticRecorder;
-  deleteUploadedTrackArtifacts: (trackId: string) => Promise<void> | void;
   deleteRoomTrackArtifacts: (trackIds: string[], roomId?: string, deleteRoomSnapshot?: boolean) => Promise<void> | void;
   socketRef: MutableRefObject<RoomSocket | null>;
   localAudibleRef: MutableRefObject<boolean | null>;
   resetPlayerSurface: () => void;
   setStatusMessage: (value: string) => void;
   statusMessage: string;
-  refreshAvailableRooms: () => Promise<void>;
   refreshPlaylists: () => Promise<void>;
 };
 
@@ -134,6 +122,7 @@ type UseRoomRuntimeResult = {
   setMediaPlaybackEnabled: (enabled: boolean) => Promise<void>;
   restartMediaPeer: (peerId: string, options?: { forceRecreate?: boolean }) => Promise<unknown>;
   subscribeRemoteAudioTrack: (listener: RemoteAudioTrackListener) => () => void;
+  retryRoomRecovery: () => void;
 };
 
 export function shouldStartRoomRealtimeRuntime(input: {
@@ -176,10 +165,8 @@ export function useRoomRuntime({
   currentRoomRef,
   peerId,
   setPeerId,
-  connectedPeers,
   setConnectedPeers,
   setMediaConnectedPeers,
-  setPlaybackReadiness,
   suppressRoomRecovery,
   setSuppressRoomRecovery,
   setIsRecoveringRoom,
@@ -191,20 +178,13 @@ export function useRoomRuntime({
   setIceConfigResolved,
   isPageVisible,
   setIsPageVisible,
-  setSchedulerMode,
-  bufferHealth,
-  audioUnlocked,
-  roomRecoveryState,
-  setRoomRecoveryState,
   recordPeerDiagnostic,
-  deleteUploadedTrackArtifacts,
   deleteRoomTrackArtifacts,
   socketRef,
   localAudibleRef,
   resetPlayerSurface,
   setStatusMessage,
   statusMessage,
-  refreshAvailableRooms,
   refreshPlaylists
 }: UseRoomRuntimeInput): UseRoomRuntimeResult {
   const roomPlayback = roomSnapshot?.room.playback ?? null;
@@ -213,43 +193,30 @@ export function useRoomRuntime({
   const realtimeRuntimeStateRef = useRef({
     playbackStatus: roomPlaybackStatus,
     currentTrackId: roomPlaybackCurrentTrackId,
-    bufferHealth,
-    isPageVisible,
-    audioUnlocked
+    isPageVisible
   });
   realtimeRuntimeStateRef.current = {
     playbackStatus: roomPlaybackStatus,
     currentTrackId: roomPlaybackCurrentTrackId,
-    bufferHealth,
-    isPageVisible,
-    audioUnlocked
+    isPageVisible
   };
   const {
     meshRef,
     initialRecoveryAttemptRef,
     previousInitialRoomIdRef,
     activeRouteRoomIdRef,
-    socketDisconnectGraceUntilRef,
     resubscribeRoomRef,
     recoveryGenerationRef,
-    lastSubscribeAckAtRef,
-    recoveryModeRef,
     lastRealtimeRoomEventAtRef,
-    lastDataActivityAtRef,
-    socketDisconnectGraceTimeoutRef,
     deleteRoomTrackArtifactsRef,
     resetPlayerSurfaceRef,
-    recordPeerDiagnosticRef,
-    clearSocketDisconnectGrace
+    recordPeerDiagnosticRef
   } = useRoomRuntimeMutableState({
     initialRoomId,
     roomSnapshot,
     currentRoomRef,
     activeSession,
     activeSessionRef,
-    socketRef,
-    roomRecoveryState,
-    deleteUploadedTrackArtifacts,
     deleteRoomTrackArtifacts,
     resetPlayerSurface,
     recordPeerDiagnostic,
@@ -264,9 +231,8 @@ export function useRoomRuntime({
   const {
     connectionSupervisorStatesRef,
     updateConnectionSupervisorSignalState,
-    updateConnectionSupervisorTransportStats,
-    updateConnectionSupervisorPlayout
-  } = useRoomConnectionSupervisor({ lastSubscribeAckAtRef });
+    updateConnectionSupervisorTransportStats
+  } = useRoomConnectionSupervisor();
   const {
     updateDataTransportStatsRef,
     updateMediaTransportStatsRef,
@@ -486,18 +452,21 @@ export function useRoomRuntime({
     peerId,
     socketRef,
     isNavigatingRoomExit,
-    uploadedTrackIds: [],
     lastRealtimeRoomEventAtRef,
-    lastSubscribeAckAtRef,
-    recoveryGenerationRef,
-    recoveryModeRef,
     resubscribeRoomRef,
-    meshRef,
-    socketDisconnectGraceUntilRef,
     requestRoomSnapshotResync
   });
+  const iceServersRef = useRef<RTCIceServer[]>(getWebRTCIceServers(iceConfig));
+  const startPresenceHeartbeatRef = useRef(startPresenceHeartbeat);
+  startPresenceHeartbeatRef.current = startPresenceHeartbeat;
 
-  useRoomRuntimeLifecycle({
+  useEffect(() => {
+    const nextIceServers = getWebRTCIceServers(iceConfig);
+    iceServersRef.current = nextIceServers;
+    meshRef.current?.updateIceServers(nextIceServers);
+  }, [iceConfig, meshRef]);
+
+  const { retryRoomRecovery } = useRoomRuntimeLifecycle({
     workspaceOnly,
     initialRoomId,
     hydrated,
@@ -526,12 +495,10 @@ export function useRoomRuntime({
     setIceConfig,
     setIceConfigResolved,
     setIsPageVisible,
-    setSchedulerMode,
     dispatchRoomStateEvent,
     deleteRoomTrackArtifacts,
     recordPeerDiagnostic,
     refreshSession,
-    refreshAvailableRooms,
     refreshPlaylists,
     setStatusMessage
   });
@@ -567,7 +534,7 @@ export function useRoomRuntime({
     return createRoomRealtimeRuntime({
       roomId: activeRoomId,
       peerId,
-      iceConfig,
+      iceServersRef,
       socketRef,
       localAudibleRef,
       recordPeerDiagnosticRef,
@@ -583,11 +550,9 @@ export function useRoomRuntime({
       withSupervisorDiagnosticPatch,
       setConnectedPeers,
       setMediaConnectedPeers,
-      setPlaybackReadiness,
       isPageVisible: realtimeRuntimeState.isPageVisible,
       playbackStatus: realtimeRuntimeState.playbackStatus ?? "paused",
       currentTrackId: realtimeRuntimeState.currentTrackId,
-      bufferHealth: realtimeRuntimeState.bufferHealth,
       queuePlaybackRecoveryRecommendation,
       resubscribeRoomRef,
       activeSessionRef,
@@ -596,27 +561,17 @@ export function useRoomRuntime({
       deleteRoomTrackArtifactsRef,
       lastRealtimeRoomEventAtRef,
       recoveryGenerationRef,
-      lastSubscribeAckAtRef,
-      recoveryModeRef,
-      socketDisconnectGraceUntilRef,
-      socketDisconnectGraceTimeoutRef,
       stopPresenceHeartbeat,
-      clearSocketDisconnectGrace,
       dispatchRoomStateEvent,
-      setRoomRecoveryState,
       setStatusMessage,
-      isNavigatingRoomExit,
-      audioUnlocked: realtimeRuntimeState.audioUnlocked,
-      emitPresence,
-      startPresenceHeartbeat,
-      exitCurrentRoom,
+      startPresenceHeartbeatRef,
+      exitCurrentRoomRef,
       shouldAcceptIncomingPeerSignalRecoveryGeneration,
       onRemoteAudioTrack
     });
   }, [
     roomSnapshot?.room.id,
     hydrated,
-    iceConfig,
     iceConfigResolved,
     peerId,
     activeSessionRef,
@@ -626,34 +581,23 @@ export function useRoomRuntime({
     deleteRoomTrackArtifactsRef,
     dispatchRoomStateEvent,
     lastRealtimeRoomEventAtRef,
-    lastSubscribeAckAtRef,
     meshRef,
     queuePlaybackRecoveryRecommendation,
     recordPeerDiagnosticRef,
     recoveryGenerationRef,
-    recoveryModeRef,
     resubscribeRoomRef,
     localAudibleRef,
-    socketDisconnectGraceTimeoutRef,
-    socketDisconnectGraceUntilRef,
     socketRef,
     stopPresenceHeartbeat,
-    clearSocketDisconnectGrace,
     onRemoteAudioTrack,
     setConnectedPeers,
     setMediaConnectedPeers,
-    setPlaybackReadiness,
-    setRoomRecoveryState,
     setStatusMessage,
     updateConnectionSupervisorSignalState,
     updateConnectionSupervisorTransportStats,
     updateDataTransportStatsRef,
     updateMediaTransportStatsRef,
-    updatePeerBufferedAmountRef,
-    exitCurrentRoom,
-    emitPresence,
-    startPresenceHeartbeat,
-    isNavigatingRoomExit
+    updatePeerBufferedAmountRef
   ]);
 
   useEffect(() => {
@@ -661,22 +605,16 @@ export function useRoomRuntime({
       !isPageVisible && roomPlaybackStatus !== "playing"
         ? "off"
         : // Keep active sampling so member upload/download rates stay timely.
-          roomPlaybackStatus === "playing" || !!roomPlaybackCurrentTrackId || bufferHealth !== "healthy"
+          roomPlaybackStatus === "playing" || !!roomPlaybackCurrentTrackId
           ? "active"
           : "steady"
     );
   }, [
-    bufferHealth,
     isPageVisible,
     meshRef,
     roomPlaybackCurrentTrackId,
     roomPlaybackStatus
   ]);
-
-  useEffect(() => {
-    updateConnectionSupervisorPlayout();
-    lastDataActivityAtRef.current = Date.now();
-  }, [lastDataActivityAtRef, updateConnectionSupervisorPlayout, connectedPeers.length]);
 
   const setLocalAudioStream = useCallback(
     (
@@ -721,6 +659,7 @@ export function useRoomRuntime({
     getPeerMediaState,
     setMediaPlaybackEnabled,
     restartMediaPeer,
-    subscribeRemoteAudioTrack
+    subscribeRemoteAudioTrack,
+    retryRoomRecovery
   };
 }

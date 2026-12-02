@@ -12,7 +12,9 @@ import { findScrollableContainer, useDragAutoScroll } from "@/features/room/hook
 import { LocalAudioImport } from "./LocalAudioImport";
 import { TrackDistributionBadge } from "./TrackDistributionBadge";
 import { TrackContextMenu, type ContextMenuItem } from "@/components/ui/TrackContextMenu";
+import { TrackQualityTag } from "@/components/ui/TrackQualityTag";
 import { getArtworkSourceUrl } from "@/components/bottom-player/artwork-colors";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 type TrackListSectionProps = {
   roomId?: string | null;
@@ -82,6 +84,7 @@ function TrackListSectionBase({
   const [trackFilter, setTrackFilter] = useState<LibraryTrackFilter>("all");
   const [isSelectMode, setIsSelectMode] = useState(false);
   const [selectedTrackIds, setSelectedTrackIds] = useState<Set<string>>(new Set());
+  const [showBatchDeleteConfirm, setShowBatchDeleteConfirm] = useState(false);
   const [cachedArtworkByTrackId, setCachedArtworkByTrackId] = useState<Map<string, string>>(new Map());
   const [draggingTrackId, setDraggingTrackId] = useState<string | null>(null);
   const [dragOverTarget, setDragOverTarget] = useState<{
@@ -395,10 +398,6 @@ function TrackListSectionBase({
   const handleBatchDelete = async () => {
     if (deletableSelectedTracks.length === 0 || !canManageLibrary) return;
     const ids = deletableSelectedTracks.map((t) => t.id);
-    const confirmMessage = deletableSelectedTracks.length < selectedTrackIds.size
-      ? `选中的 ${selectedTrackIds.size} 首歌曲中，你有权删除 ${deletableSelectedTracks.length} 首。确定从房间曲库中移除吗？`
-      : `确定将选中的 ${deletableSelectedTracks.length} 首歌曲从房间曲库中移除吗？`;
-    if (!window.confirm(confirmMessage)) return;
 
     await runAction("batch-delete", async () => {
       if (onDeleteTracks) {
@@ -621,7 +620,7 @@ function TrackListSectionBase({
                   size="sm"
                   data-testid="library-batch-delete-button"
                   disabled={deletableSelectedTracks.length === 0 || pendingAction !== null}
-                  onClick={() => void handleBatchDelete()}
+                  onClick={() => setShowBatchDeleteConfirm(true)}
                   className="h-6.5 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
                   title="将选中有权限的歌曲从曲库删除"
                 >
@@ -667,6 +666,11 @@ function TrackListSectionBase({
                     if (isSelectMode) {
                       if ((event.target as HTMLElement).closest("button")) return;
                       toggleSelectTrack(track.id);
+                      return;
+                    }
+                    if ((event.target as HTMLElement).closest("button, [data-no-row-click]")) return;
+                    if (canControlPlayback && pendingAction === null) {
+                      void runAction(`play:${track.id}`, () => onPlayTrack(track.id));
                     }
                   }}
                   onContextMenu={(event) => {
@@ -786,6 +790,7 @@ function TrackListSectionBase({
                         track={track}
                         members={members}
                         currentSessionId={activeSession?.userId ?? null}
+                        onPlay={canControlPlayback && pendingAction === null ? () => void runAction(`play:${track.id}`, () => onPlayTrack(track.id)) : undefined}
                       />
                     </div>
                   </div>
@@ -878,6 +883,7 @@ function TrackListSectionBase({
                       <span className="min-w-0 max-w-[45%] truncate">{track.album ?? "未知专辑"}</span>
                       <span className="text-surface-border">/</span>
                       <span className="shrink-0 tabular-nums">{formatDuration(track.durationMs)}</span>
+                      <TrackQualityTag track={track} />
                     </p>
                     <p className="truncate text-xs text-foreground-muted/60">
                       <span
@@ -946,6 +952,24 @@ function TrackListSectionBase({
         items={contextMenuItems}
         onClose={() => setContextMenu(null)}
       />
+
+      <ConfirmDialog
+        open={showBatchDeleteConfirm}
+        title="移除歌曲"
+        description={
+          deletableSelectedTracks.length < selectedTrackIds.size
+            ? `选中的 ${selectedTrackIds.size} 首歌曲中，你有权删除 ${deletableSelectedTracks.length} 首。确定从房间曲库中移除吗？`
+            : `确定将选中的 ${deletableSelectedTracks.length} 首歌曲从房间曲库中移除吗？`
+        }
+        confirmLabel="移除"
+        destructive
+        pending={pendingAction === "batch-delete"}
+        onCancel={() => setShowBatchDeleteConfirm(false)}
+        onConfirm={async () => {
+          await handleBatchDelete();
+          setShowBatchDeleteConfirm(false);
+        }}
+      />
     </section>
   );
 }
@@ -953,12 +977,12 @@ function TrackListSectionBase({
 export const TrackListSection = memo(TrackListSectionBase);
 
 function TrackArtwork({ artworkUrl, title }: { artworkUrl: string | null; title: string }) {
-  const src = artworkUrl ? getArtworkSourceUrl(artworkUrl) : null;
+  const src = artworkUrl ? getArtworkSourceUrl(artworkUrl) : "";
   return (
     <div
       aria-label={`${title} 封面`}
       className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-md border border-surface-border bg-background text-xs font-semibold text-foreground-muted"
-      style={src ? { backgroundImage: `url(${src})`, backgroundPosition: "center", backgroundSize: "cover" } : undefined}
+      style={src ? { backgroundImage: `url("${src}")`, backgroundPosition: "center", backgroundSize: "cover" } : undefined}
     >
       {!src ? title.slice(0, 1).toUpperCase() : null}
     </div>

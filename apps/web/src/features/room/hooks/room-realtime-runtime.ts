@@ -7,15 +7,13 @@ import type {
   PeerSignalMessage,
   RoomSubscribeAckPayload,
   RoomClockAckPayload,
-  RoomPlaybackReadinessPayload,
   RoomTrackDeletedPayload,
   RoomSnapshotMissingPayload,
   RoomSnapshot,
   RoomChatMessage
 } from "@soqaro/shared";
 import { createRoomSocket, type RoomSocket } from "@/lib/network/ws-client";
-import { getWebRTCIceServers, P2PMesh } from "@/features/p2p";
-import type { RemoteAudioTrackListener } from "@/features/p2p";
+import type { P2PMesh, RemoteAudioTrackListener } from "@/features/p2p";
 import { createRoomDataMeshRuntime } from "./use-room-data-mesh";
 import type { RoomSnapshotResyncReason } from "@/features/room/room-snapshot-resync";
 import type { RoomStateEvent } from "@/features/room/room-state-reducer";
@@ -32,9 +30,7 @@ import {
 } from "@/features/room/playback/room-track-asset-preparation";
 import type {
   PlaybackRecoveryRecommendation,
-  RoomDataMeshDiagnosticsRefs,
-  RoomRecoveryMode,
-  RoomRecoveryState
+  RoomDataMeshDiagnosticsRefs
 } from "./room-runtime-types";
 import {
   buildRoomSubscribePayload,
@@ -46,16 +42,6 @@ import {
 
 const subscribeAckTimeoutMs = 4_000;
 const subscribeRetryBackoffMs = [200, 500, 1_000, 2_000, 4_000] as const;
-const socketDisconnectGraceMs = 6_000;
-
-function compareReadinessUpdates(left: string, right: string) {
-  const leftMs = Date.parse(left);
-  const rightMs = Date.parse(right);
-  if (Number.isFinite(leftMs) && Number.isFinite(rightMs)) {
-    return leftMs - rightMs;
-  }
-  return left.localeCompare(right);
-}
 
 // The room playback clock is a one-shot offset calibrated only at subscribe
 // time. Client clocks drift and the offset is never re-converged, which makes
@@ -67,22 +53,14 @@ function applyRoomSubscribeBootstrap(input: {
   ack: RoomSubscribeAckPayload;
   activeRouteRoomIdRef: MutableRefObject<string | null>;
   currentRoomRef: MutableRefObject<RoomSnapshot | null>;
-  lastSubscribeAckAtRef: MutableRefObject<number | null>;
   recoveryGenerationRef: MutableRefObject<number | null>;
-  recoveryModeRef: MutableRefObject<RoomRecoveryMode>;
   dispatchRoomStateEvent: Dispatch<RoomStateEvent>;
-  setRoomRecoveryState: Dispatch<SetStateAction<RoomRecoveryState>>;
-  audioUnlocked: boolean;
 }) {
   if (!input.ack.bootstrap || input.ack.bootstrap.roomId !== input.activeRouteRoomIdRef.current) {
     return false;
   }
 
-  input.lastSubscribeAckAtRef.current = Date.now();
-  const nextRecoveryMode =
-    input.recoveryGenerationRef.current === null ? "late-join" : "rejoin";
   input.recoveryGenerationRef.current = input.ack.recoveryGeneration ?? null;
-  input.recoveryModeRef.current = nextRecoveryMode;
 
   const currentMembers = input.currentRoomRef.current?.room.members ?? [];
   const mergedMembers = input.ack.bootstrap.members.map((member) => {
@@ -105,19 +83,6 @@ function applyRoomSubscribeBootstrap(input: {
     presenceRevision: input.ack.bootstrap.presenceRevision,
     roomRevision: input.ack.bootstrap.roomRevision
   });
-
-  input.setRoomRecoveryState((current) => ({
-    ...current,
-    phase: "resyncing",
-    mode: nextRecoveryMode,
-    generation: input.ack.recoveryGeneration ?? null,
-    bootstrapStartedAt: input.ack.serverNow ?? new Date().toISOString(),
-    bootstrapSourcePeerId: input.ack.bootstrap?.playback.sourcePeerId ?? null,
-    pendingSnapshot: true,
-    pendingData: false,
-    pendingMedia: false,
-    listenerBootstrapAttempts: current.listenerBootstrapAttempts ?? 0,
-  }));
 
   return true;
 }
@@ -173,7 +138,7 @@ export function createRoomSocketRuntime(input: {
 type RoomRealtimeRuntimeInput = {
   roomId: string;
   peerId: string;
-  iceConfig: Parameters<typeof getWebRTCIceServers>[0];
+  iceServersRef: MutableRefObject<RTCIceServer[]>;
   socketRef: MutableRefObject<RoomSocket | null>;
   meshRef: MutableRefObject<P2PMesh | null>;
   localAudibleRef: MutableRefObject<boolean | null>;
@@ -183,7 +148,6 @@ type RoomRealtimeRuntimeInput = {
   isPageVisible: boolean;
   playbackStatus: RoomSnapshot["room"]["playback"]["status"] | null | undefined;
   currentTrackId: string | null | undefined;
-  bufferHealth: "healthy" | "low" | "critical";
   queuePlaybackRecoveryRecommendation?: (recommendation: PlaybackRecoveryRecommendation) => void;
   resubscribeRoomRef: MutableRefObject<(() => void) | null>;
   activeSessionRef: MutableRefObject<AuthSession | null>;
@@ -194,22 +158,12 @@ type RoomRealtimeRuntimeInput = {
   deleteRoomTrackArtifactsRef: MutableRefObject<(trackIds: string[], roomId?: string, deleteRoomSnapshot?: boolean) => Promise<void> | void>;
   lastRealtimeRoomEventAtRef: MutableRefObject<number>;
   recoveryGenerationRef: MutableRefObject<number | null>;
-  lastSubscribeAckAtRef: MutableRefObject<number | null>;
-  recoveryModeRef: MutableRefObject<RoomRecoveryMode>;
-  socketDisconnectGraceUntilRef: MutableRefObject<number | null>;
-  socketDisconnectGraceTimeoutRef: MutableRefObject<number | null>;
   stopPresenceHeartbeat: () => void;
-  clearSocketDisconnectGrace: () => void;
   dispatchRoomStateEvent: Dispatch<RoomStateEvent>;
-  setRoomRecoveryState: Dispatch<SetStateAction<RoomRecoveryState>>;
   setMediaConnectedPeers: Dispatch<SetStateAction<string[]>>;
-  setPlaybackReadiness: Dispatch<SetStateAction<RoomPlaybackReadinessPayload[]>>;
   setStatusMessage: (value: string) => void;
-  isNavigatingRoomExit: boolean;
-  audioUnlocked: boolean;
-  emitPresence: () => void;
-  startPresenceHeartbeat: () => void;
-  exitCurrentRoom: (message: string) => void;
+  startPresenceHeartbeatRef: MutableRefObject<() => void>;
+  exitCurrentRoomRef: MutableRefObject<(message: string) => void>;
   shouldAcceptIncomingPeerSignalRecoveryGeneration: (input: {
     payloadRecoveryGeneration: number | null | undefined;
     currentRecoveryGeneration: number | null;
@@ -225,7 +179,6 @@ type RoomSocketHandlersInput = RoomRealtimeRuntimeInput & {
 };
 
 export function createRoomRealtimeRuntime(input: RoomRealtimeRuntimeInput) {
-  const iceServers = getWebRTCIceServers(input.iceConfig);
   const { socket, emitPeerSignal, handleSignalFailure } = createRoomSocketRuntime({
     socketRef: input.socketRef,
     recordPeerDiagnosticRef: input.recordPeerDiagnosticRef
@@ -234,7 +187,7 @@ export function createRoomRealtimeRuntime(input: RoomRealtimeRuntimeInput) {
     roomId: input.roomId,
     peerId: input.peerId,
     emitPeerSignal,
-    iceServers,
+    iceServersRef: input.iceServersRef,
     meshRef: input.meshRef,
     localAudibleRef: input.localAudibleRef,
     currentRoomRef: input.currentRoomRef,
@@ -252,7 +205,6 @@ export function createRoomRealtimeRuntime(input: RoomRealtimeRuntimeInput) {
     isPageVisible: input.isPageVisible,
     playbackStatus: input.playbackStatus,
     currentTrackId: input.currentTrackId,
-    bufferHealth: input.bufferHealth,
     queuePlaybackRecoveryRecommendation: input.queuePlaybackRecoveryRecommendation,
     onRemoteAudioTrack: input.onRemoteAudioTrack,
     reportMeshResyncFailure: (error) => {
@@ -389,18 +341,15 @@ function attachRoomSocketHandlers(input: RoomSocketHandlersInput) {
           ack,
           activeRouteRoomIdRef: input.activeRouteRoomIdRef,
           currentRoomRef: input.currentRoomRef,
-          lastSubscribeAckAtRef: input.lastSubscribeAckAtRef,
           recoveryGenerationRef: input.recoveryGenerationRef,
-          recoveryModeRef: input.recoveryModeRef,
-          dispatchRoomStateEvent: input.dispatchRoomStateEvent,
-          setRoomRecoveryState: input.setRoomRecoveryState,
-          audioUnlocked: input.audioUnlocked
+          dispatchRoomStateEvent: input.dispatchRoomStateEvent
         });
         if (bootstrapApplied) {
           // The subscribe ack is the first authoritative source of live peer
           // ids after a join/reconnect. Sync immediately so media negotiation
           // does not depend on a later room snapshot or presence patch.
           input.resyncRealtimePeers(ack.bootstrap?.members ?? []);
+          input.startPresenceHeartbeatRef.current();
           startClockCalibrationInterval();
         }
       }
@@ -420,7 +369,6 @@ function attachRoomSocketHandlers(input: RoomSocketHandlersInput) {
   };
 
   socket.on("connect", () => {
-    input.clearSocketDisconnectGrace();
     subscribeToRoom();
     input.resyncRealtimePeers();
     void input.requestRoomSnapshotResyncRef.current("socket-connect", input.roomId);
@@ -457,13 +405,6 @@ function attachRoomSocketHandlers(input: RoomSocketHandlersInput) {
     // previous snapshot, otherwise a missed presence event can leave the
     // media peer absent while the data peer remains visible.
     input.resyncRealtimePeers(snapshot.room.members);
-    input.setRoomRecoveryState((current: RoomRecoveryState) => ({
-      ...current,
-      phase: "steady",
-      pendingSnapshot: false,
-      pendingData: false,
-      pendingMedia: false
-    }));
   });
 
   socket.on("room.playback.patch", ({ playback, roomRevision }) => {
@@ -753,25 +694,6 @@ function notifyMemberPresenceChanges(input: {
     });
   });
 
-  socket.on("room.playback.readiness", (payload) => {
-    if (
-      payload.roomId !== input.roomId ||
-      input.activeRouteRoomIdRef.current !== input.roomId
-    ) {
-      return;
-    }
-    input.setPlaybackReadiness((current) => {
-      const previous = current.find((item) => item.sessionId === payload.sessionId);
-      if (previous && compareReadinessUpdates(payload.updatedAt, previous.updatedAt) <= 0) {
-        return current;
-      }
-      return [
-        ...current.filter((item) => item.sessionId !== payload.sessionId),
-        payload
-      ];
-    });
-  });
-
   socket.on("room.track.deleted", (payload: RoomTrackDeletedPayload) => {
     if (payload.roomId !== input.roomId || input.activeRouteRoomIdRef.current !== input.roomId) {
       return;
@@ -854,13 +776,13 @@ function notifyMemberPresenceChanges(input: {
 
   socket.on("room.session.replaced", ({ roomId }) => {
     if (roomId === input.roomId) {
-      input.exitCurrentRoom("当前账号已在其他窗口加入此房间。");
+      input.exitCurrentRoomRef.current("当前账号已在其他窗口加入此房间。");
     }
   });
 
   socket.on("room.member.removed", ({ roomId, memberId }) => {
     if (roomId === input.roomId && memberId === input.activeSessionRef.current?.userId) {
-      input.exitCurrentRoom("你已被房主移出房间。");
+      input.exitCurrentRoomRef.current("你已被房主移出房间。");
     }
   });
 
@@ -870,7 +792,7 @@ function notifyMemberPresenceChanges(input: {
     input.activeSessionRef.current = null;
     window.localStorage.removeItem("soqaro-session");
     window.dispatchEvent(new CustomEvent("soqaro-auth-expired", { detail: { reason: "session-revoked" } }));
-    input.exitCurrentRoom("登录已被管理员撤销，请重新登录。");
+    input.exitCurrentRoomRef.current("登录已被管理员撤销，请重新登录。");
   });
 
   socket.on("room.deleted", ({ roomId, trackIds }) => {
@@ -878,7 +800,7 @@ function notifyMemberPresenceChanges(input: {
       return;
     }
     void input.deleteRoomTrackArtifactsRef.current(trackIds, roomId, true);
-    input.exitCurrentRoom("这个房间已被删除。");
+    input.exitCurrentRoomRef.current("这个房间已被删除。");
   });
 
   socket.on("room.snapshot.missing", (payload?: RoomSnapshotMissingPayload) => {
@@ -888,31 +810,26 @@ function notifyMemberPresenceChanges(input: {
         missingRoomId: payload?.roomId
       })
     ) {
-      input.exitCurrentRoom("这个房间已不可用，请重新创建或加入房间。");
+      input.exitCurrentRoomRef.current("这个房间已不可用，请重新创建或加入房间。");
       return;
     }
 
     void input.requestRoomSnapshotResyncRef.current("subscribe-ack", input.roomId);
   });
 
-  socket.on("disconnect", () => {
-    input.socketDisconnectGraceUntilRef.current = Date.now() + socketDisconnectGraceMs;
-    if (input.socketDisconnectGraceTimeoutRef.current !== null) {
-      window.clearTimeout(input.socketDisconnectGraceTimeoutRef.current);
-    }
-    input.socketDisconnectGraceTimeoutRef.current = window.setTimeout(() => {
-      input.socketDisconnectGraceUntilRef.current = null;
-      input.socketDisconnectGraceTimeoutRef.current = null;
-    }, socketDisconnectGraceMs);
-  });
+  const handlePageHide = (event: PageTransitionEvent) => {
+    if (event.persisted) return;
+    socket.disconnect();
+  };
+  window.addEventListener("pagehide", handlePageHide);
 
   subscribeToRoom();
 
   return () => {
+    window.removeEventListener("pagehide", handlePageHide);
     clearSubscribeTimers();
     stopClockCalibrationInterval();
     input.stopPresenceHeartbeat();
-    input.setPlaybackReadiness([]);
     input.resubscribeRoomRef.current = null;
     socket.emit("room.unsubscribe", { roomId: input.roomId });
     socket.removeAllListeners();

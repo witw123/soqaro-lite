@@ -1,4 +1,4 @@
-﻿import {
+import {
   assetUnitDescriptorSchema,
   playbackProfileId,
   verifyAssetUnit,
@@ -103,25 +103,29 @@ export async function getCompleteAssetPairForSourceFileHash(fileHash: string) {
 
   const repository = await getLocalRepositoryForAssetRead();
   if (!repository) return null;
-  const [localOriginal, localPlayback] = await Promise.all([
-    repository.listOriginalAssets(),
-    repository.listPlaybackAssets()
-  ]);
-  const originalManifest = localOriginal.find(
-    (record) => record.manifest.kind === "original" && record.manifest.fileHash === fileHash
-  )?.manifest;
-  const playbackManifest = localPlayback.find(
-    (record) =>
-      record.manifest.kind === "playback" &&
-      record.manifest.profileId === playbackProfileId &&
-      record.manifest.sourceFileHash === fileHash
-  )?.manifest;
-  return originalManifest && playbackManifest
-    ? {
-        original: createLocalAssetManifestRecord(repository, originalManifest),
-        playback: createLocalAssetManifestRecord(repository, playbackManifest)
-      }
-    : null;
+
+  const localTrack = await repository.readTrack(fileHash);
+  if (localTrack?.originalAsset?.assetId && localTrack?.playbackAsset?.assetId) {
+    const [originalRecord, playbackRecord] = await Promise.all([
+      repository.readOriginalManifest(localTrack.originalAsset.assetId),
+      repository.readPlaybackAsset(localTrack.playbackAsset.assetId, playbackProfileId)
+    ]);
+    if (
+      originalRecord?.manifest.kind === "original" &&
+      originalRecord.manifest.fileHash === fileHash &&
+      playbackRecord?.manifest.kind === "playback" &&
+      playbackRecord.manifest.profileId === playbackProfileId &&
+      playbackRecord.manifest.sourceFileHash === fileHash &&
+      playbackRecord.units.length === playbackRecord.manifest.unitCount
+    ) {
+      return {
+        original: createLocalAssetManifestRecord(repository, originalRecord.manifest),
+        playback: createLocalAssetManifestRecord(repository, playbackRecord.manifest)
+      };
+    }
+  }
+
+  return null;
 }
 
 export async function deleteAudioAsset(assetId: string) {
@@ -264,14 +268,18 @@ export async function getAssetUnits(assetId: string, unitIndexes: readonly numbe
   if (byIndex.size < uniqueIndexes.length) {
     const repository = await getLocalRepositoryForAssetRead();
     if (repository) {
-      for (const unitIndex of uniqueIndexes) {
-        if (byIndex.has(unitIndex)) continue;
-        const localUnit = await getLocalPlaybackUnitFromRepository(
-          repository,
-          assetId,
-          unitIndex
-        );
-        if (localUnit) byIndex.set(unitIndex, localUnit);
+      const playback = await repository.readPlaybackAsset(assetId, playbackProfileId);
+      if (playback) {
+        for (const unitIndex of uniqueIndexes) {
+          if (byIndex.has(unitIndex)) continue;
+          const localUnit = await getLocalPlaybackUnitFromManifest(
+            repository,
+            playback,
+            assetId,
+            unitIndex
+          );
+          if (localUnit) byIndex.set(unitIndex, localUnit);
+        }
       }
     }
   }
@@ -334,7 +342,17 @@ async function getLocalPlaybackUnitFromRepository(
   unitIndex: number
 ) {
   const playback = await repository.readPlaybackAsset(assetId, playbackProfileId);
-  const unit = playback?.units.find((candidate) => candidate.descriptor.unitIndex === unitIndex);
+  if (!playback) return null;
+  return getLocalPlaybackUnitFromManifest(repository, playback, assetId, unitIndex);
+}
+
+async function getLocalPlaybackUnitFromManifest(
+  repository: LocalRepository,
+  playback: NonNullable<Awaited<ReturnType<LocalRepository["readPlaybackAsset"]>>>,
+  assetId: string,
+  unitIndex: number
+) {
+  const unit = playback.units.find((candidate) => candidate.descriptor.unitIndex === unitIndex);
   if (!unit) return null;
   const file = await repository.readPlaybackUnit(unit);
   if (!file) return null;

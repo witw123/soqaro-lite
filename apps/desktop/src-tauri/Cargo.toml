@@ -1,8 +1,8 @@
 [package]
-name = "soqaro-lite"
-version = "1.0.0"
-description = "Soqaro Lite Desktop Shell"
-authors = ["witw123"]
+name = "soqaro-desktop"
+version = "1.0.1"
+description = "Soqaro Desktop Shell"
+authors = ["Soqaro Team"]
 edition = "2021"
 
 [lib]
@@ -14,7 +14,6 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
-tauri-plugin-sql = { version = "2", features = ["sqlite"] }
 tauri-plugin-shell = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2"

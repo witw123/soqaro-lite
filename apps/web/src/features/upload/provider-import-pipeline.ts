@@ -1,6 +1,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import type {
-  GuestSession,
+  AuthSession,
   ProviderTrackCandidate,
   RoomSnapshot,
   TrackMeta,
@@ -8,9 +8,10 @@ import type {
 } from "@soqaro/shared";
 import {
   getCachedLibraryTrackByProviderTrack,
+  getCachedLibraryTrackSummaryByProviderTrack,
   linkTrackAssets
 } from "@/features/library/indexeddb";
-import { soqaroApi } from "@/lib/network/soqaro-api";
+import { soqaroApi, SoqaroApiError } from "@/lib/network/soqaro-api";
 import { buildTrackMeta, type UploadedTrack } from "@/features/library/audio-utils";
 import {
   getReusableAudioAssets,
@@ -21,6 +22,8 @@ import { buildRegisterTrackPayload } from "./upload-pipeline";
 import { toCachedLibraryFile } from "@/features/library/cache-library";
 import { resolveLocalArtworkUrl } from "@/features/library/audio-metadata";
 import { getConfiguredLocalRepository } from "@/features/library/local-audio-storage";
+import { getAppSettings } from "@/features/settings/settings-store";
+import { isQualityAdjustableProvider } from "@/lib/domain/track-quality";
 import { hasRoomPermission } from "@/features/room/room-permissions";
 import {
   buildProviderSourceRef,
@@ -28,7 +31,8 @@ import {
   requestProviderLyricsPayload,
   resolveImportedAudioMimeType,
   sanitizeFileName,
-  sourceTypeLabel
+  sourceTypeLabel,
+  toProviderImportErrorMessage
 } from "./upload-import-helpers";
 
 export type { ProviderTrackCandidate };
@@ -36,7 +40,6 @@ export type { ProviderTrackCandidate };
 export type PreparedProviderImport = {
   candidate: ProviderTrackCandidate;
   file: File;
-  objectUrl: string;
   draft: Omit<TrackMeta, "id"> & { id?: string };
   localArtworkUrl: string | null;
   lyrics: string | null;
@@ -76,26 +79,29 @@ export async function prefetchProviderAudio(
   outerSignal?.addEventListener("abort", abortHandler, { once: true });
 
   try {
-    const localRepository = await getConfiguredLocalRepository().catch(() => null);
-    if (localRepository) {
-      const tracks = await localRepository.listTracks().catch(() => []);
-      const matchingTrack = tracks.find((t) =>
-        t.sourceRef?.provider === sourceType &&
-        t.sourceRef?.trackId === candidate.providerTrackId
-      );
-      if (matchingTrack?.source?.relativePath) {
-        const file = await localRepository.readPath(matchingTrack.source.relativePath).catch(() => null);
-        if (file) {
-          const assets = await getReusableAudioAssets({
-            fileHash: matchingTrack.fileHash,
-            sizeBytes: matchingTrack.sizeBytes
-          }).catch(() => null);
-          onProgress?.({ loaded: 1, total: 1, percent: 100 });
-          return {
-            cachedTrack: null,
-            file,
-            assets
-          };
+    const preferredQuality = getAppSettings().playback.preferredAudioQuality;
+    const requiresQualityMatch = isQualityAdjustableProvider(sourceType);
+    const cachedSummary = typeof getCachedLibraryTrackSummaryByProviderTrack === "function"
+      ? await getCachedLibraryTrackSummaryByProviderTrack(sourceType, candidate.providerTrackId).catch(() => null)
+      : null;
+    if (cachedSummary && (!requiresQualityMatch || cachedSummary.audioQuality === preferredQuality)) {
+      const localRepository = await getConfiguredLocalRepository().catch(() => null);
+      if (localRepository) {
+        const matchingTrack = await localRepository.readTrack(cachedSummary.fileHash).catch(() => null);
+        if (matchingTrack?.source?.relativePath) {
+          const file = await localRepository.readPath(matchingTrack.source.relativePath).catch(() => null);
+          if (file) {
+            const assets = await getReusableAudioAssets({
+              fileHash: matchingTrack.fileHash,
+              sizeBytes: matchingTrack.sizeBytes
+            }).catch(() => null);
+            onProgress?.({ loaded: 1, total: 1, percent: 100 });
+            return {
+              cachedTrack: null,
+              file,
+              assets
+            };
+          }
         }
       }
     }
@@ -103,7 +109,7 @@ export async function prefetchProviderAudio(
     const cachedTrack: Awaited<ReturnType<typeof getCachedLibraryTrackByProviderTrack>> | null = (
       await getCachedLibraryTrackByProviderTrack(sourceType, candidate.providerTrackId)
     ) ?? null;
-    if (cachedTrack) {
+    if (cachedTrack && (!requiresQualityMatch || cachedTrack.audioQuality === preferredQuality)) {
       const cachedFile = toCachedLibraryFile({
         file: cachedTrack.file,
         title: candidate.title,
@@ -132,10 +138,10 @@ export async function prefetchProviderAudio(
     };
 
     const source = sourceType === "netease"
-      ? await soqaroApi.downloadNeteaseTrack(candidate.providerTrackId, "exhigh", timeoutCtrl.signal, handleDownloadProgress)
+      ? await soqaroApi.downloadNeteaseTrack(candidate.providerTrackId, preferredQuality, timeoutCtrl.signal, handleDownloadProgress)
       : sourceType === "bilibili"
         ? await soqaroApi.downloadBilibiliTrack(candidate.providerTrackId, timeoutCtrl.signal, handleDownloadProgress)
-        : await soqaroApi.downloadQqMusicTrack(candidate.providerTrackId, "exhigh", timeoutCtrl.signal, handleDownloadProgress);
+        : await soqaroApi.downloadQqMusicTrack(candidate.providerTrackId, preferredQuality, timeoutCtrl.signal, handleDownloadProgress);
     const extension = extensionForImportedMimeType(source.contentType);
     onProgress?.({ loaded: source.blob.size, total: source.blob.size, percent: 100 });
     return {
@@ -154,7 +160,7 @@ export async function prefetchProviderAudio(
 }
 
 export async function importProviderTracks(input: {
-  activeSession: GuestSession | null;
+  activeSession: AuthSession | null;
   candidates: ProviderTrackCandidate[];
   inFlightUploadHashesRef: MutableRefObject<Set<string>>;
   origin: UploadedTrack["origin"];
@@ -216,6 +222,7 @@ export async function importProviderTracks(input: {
     currentTitle: pendingCandidates[0].title,
     currentStage: "正在准备获取音频"
   });
+  const cancelSignal = importTaskStore.getAbortSignal(taskId);
 
   const CHUNK_SIZE = 1;
   const currentBatch: PreparedProviderImport[] = [];
@@ -261,13 +268,12 @@ export async function importProviderTracks(input: {
             throw new Error("服务端未返回已注册的曲目信息");
           }
         } catch (singleError) {
-          URL.revokeObjectURL(item.objectUrl);
           failures.push(singleError);
           const itemKey = `${item.candidate.provider}:${item.candidate.providerTrackId}`;
           importTaskStore.failItem(
             taskId,
             itemKey,
-            singleError instanceof Error ? singleError.message : "注册到房间曲库失败",
+            toProviderImportErrorMessage(singleError),
             [item.candidate.providerTrackId]
           );
         }
@@ -280,7 +286,6 @@ export async function importProviderTracks(input: {
     }
 
     const chunkUploadEntries: Record<string, UploadedTrack> = {};
-    const persistedObjectUrls = new Set<string>();
     const persistFailures: Array<{ track: TrackMeta; item: PreparedProviderImport; error: unknown }> = [];
 
     for (let i = 0; i < registeredItems.length; i++) {
@@ -309,8 +314,7 @@ export async function importProviderTracks(input: {
           lyrics: item.lyrics,
           refreshCache: false
         });
-        chunkUploadEntries[track.id] = { file: item.file, objectUrl: item.objectUrl, origin: input.origin };
-        persistedObjectUrls.add(item.objectUrl);
+        chunkUploadEntries[track.id] = { origin: input.origin };
 
         const itemKey = `${item.candidate.provider}:${item.candidate.providerTrackId}`;
         importTaskStore.completeItem(taskId, itemKey, [item.candidate.providerTrackId]);
@@ -328,15 +332,12 @@ export async function importProviderTracks(input: {
         ])
       );
       for (const failure of persistFailures) {
-        if (!persistedObjectUrls.has(failure.item.objectUrl)) {
-          URL.revokeObjectURL(failure.item.objectUrl);
-        }
         failures.push(failure.error);
         const itemKey = `${failure.item.candidate.provider}:${failure.item.candidate.providerTrackId}`;
         importTaskStore.failItem(
           taskId,
           itemKey,
-          failure.error instanceof Error ? failure.error.message : "写入本地缓存失败",
+          toProviderImportErrorMessage(failure.error),
           [failure.item.candidate.providerTrackId]
         );
       }
@@ -346,8 +347,12 @@ export async function importProviderTracks(input: {
     if (chunkSuccessfulCount > 0) {
       totalSuccessfulCount += chunkSuccessfulCount;
       input.setUploadedTracks((current) => ({ ...current, ...chunkUploadEntries }));
-      await input.syncRoomSnapshot(roomSnapshot.room.id).catch(() => undefined);
-      void input.refreshCacheLibrary().catch(() => undefined);
+      if (
+        currentProcessedCount >= pendingCandidates.length ||
+        currentProcessedCount % 5 === 0
+      ) {
+        await input.syncRoomSnapshot(roomSnapshot.room.id).catch(() => undefined);
+      }
     }
 
     for (const key of batchHeldKeys) {
@@ -364,6 +369,7 @@ export async function importProviderTracks(input: {
 
   const fillPrefetchWindow = (lastIndex: number) => {
     while (nextPrefetchIndex < pendingCandidates.length && nextPrefetchIndex <= lastIndex) {
+      if (cancelSignal?.aborted) break;
       const index = nextPrefetchIndex++;
       const candidate = pendingCandidates[index];
       prefetchedAudio.set(
@@ -398,7 +404,7 @@ export async function importProviderTracks(input: {
               activeItemAliasKeys: [candidate.providerTrackId]
             });
           }
-        }).then(
+        }, cancelSignal).then(
           (audio) => ({ ok: true as const, audio }),
           (error: unknown) => ({ ok: false as const, error })
         )
@@ -407,8 +413,10 @@ export async function importProviderTracks(input: {
   };
   fillPrefetchWindow(1);
   let pipelineError: unknown = null;
+  let consecutiveUnavailableFailures = 0;
   try {
     for (let index = 0; index < pendingCandidates.length; index += 1) {
+      if (cancelSignal?.aborted) break;
       currentProcessingIndex = index;
       lastProgressUpdateTime = 0;
       maxReportedLoaded = 0;
@@ -471,7 +479,7 @@ export async function importProviderTracks(input: {
           clearInterval(downloadTimer);
         }
         prefetchedAudio.delete(index);
-        fillPrefetchWindow(index + 2);
+        fillPrefetchWindow(index + 1);
         if (!prefetchResult.ok) throw prefetchResult.error;
         const prefetched = prefetchResult.audio;
         if (!prefetched) throw new Error(`歌曲预取结果无效：${candidate.title}`);
@@ -517,12 +525,20 @@ export async function importProviderTracks(input: {
           await new Promise((r) => setTimeout(r, 60));
         }
 
+        let lastPrepProgressTime = 0;
+        let lastPrepStage = "";
         const assets = prefetched.assets ?? await prepareAudioAssets({
           file: prefetched.file,
           expectedDurationMs: candidate.durationMs,
+          signal: cancelSignal,
           onProgress: ({ stage, completed, total }) => {
+            const now = Date.now();
+            if (stage === lastPrepStage && completed < total && now - lastPrepProgressTime < 150) {
+              return;
+            }
+            lastPrepProgressTime = now;
+            lastPrepStage = stage;
             const { stageLabel, percent } = mapAssetPreparationProgress(stage, completed, total);
-            input.setStatusMessage(`${index + 1} / ${pendingCandidates.length} 《${candidate.title}》 ${stageLabel} ${percent}%`);
             importTaskStore.updateTaskProgress(taskId, {
               currentTitle: candidate.title,
               currentStage: stageLabel,
@@ -538,6 +554,8 @@ export async function importProviderTracks(input: {
           metadata: { ...candidate, artworkUrl: localArtworkUrl },
           sourceRef
         });
+        URL.revokeObjectURL(createdObjectUrl);
+        objectUrl = null;
         const lyricsPayload = await lyricsPayloadPromise;
         const lyrics = lyricsPayload?.lyrics?.trim() || null;
         const translatedLyrics = lyricsPayload?.translatedLyrics?.trim() || null;
@@ -554,7 +572,6 @@ export async function importProviderTracks(input: {
         currentBatch.push({
           candidate,
           file: prefetched.file,
-          objectUrl: createdObjectUrl,
           draft: {
             ...draft,
             lyrics,
@@ -566,12 +583,36 @@ export async function importProviderTracks(input: {
           lyrics
         });
         currentBatchHeldKeys.push(key);
+        consecutiveUnavailableFailures = 0;
       } catch (error) {
         if (objectUrl) URL.revokeObjectURL(objectUrl);
-        failures.push(error);
         inFlightUploadHashesRef.current.delete(key);
-        const errDetail = error instanceof Error ? error.message : "获取音频失败";
+        if (cancelSignal?.aborted) {
+          break;
+        }
+        failures.push(error);
+        const errDetail = toProviderImportErrorMessage(error);
         importTaskStore.failItem(taskId, activeItemKey, errDetail, aliasKeys);
+        if (error instanceof SoqaroApiError && error.code === "RATE_LIMITED") {
+          break;
+        }
+        if (
+          error instanceof SoqaroApiError &&
+          (error.code === "BILIBILI_UNAVAILABLE" ||
+            error.code === "NETEASE_UNAVAILABLE" ||
+            error.code === "QQMUSIC_UNAVAILABLE")
+        ) {
+          consecutiveUnavailableFailures += 1;
+          if (consecutiveUnavailableFailures >= 3) {
+            break;
+          }
+        } else {
+          consecutiveUnavailableFailures = 0;
+        }
+      }
+
+      if (cancelSignal?.aborted) {
+        break;
       }
 
       // 当本批攒满 CHUNK_SIZE 或到达最后一首时，立即将本批入库并释放内存
@@ -582,7 +623,20 @@ export async function importProviderTracks(input: {
         currentBatch.length = 0;
         currentBatchHeldKeys.length = 0;
         await commitBatch(batchToCommit, batchKeysToCommit, index + 1);
+        batchToCommit.length = 0;
+        batchKeysToCommit.length = 0;
       }
+      // 让出宏任务队列，让浏览器 GC 和 UI 渲染及时回收内存与刷新帧
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+
+    if (cancelSignal?.aborted) {
+      input.setStatusMessage(
+        totalSuccessfulCount > 0
+          ? `已取消导入（已完成 ${totalSuccessfulCount} 首）。`
+          : "已取消导入。"
+      );
+      return;
     }
 
     if (totalSuccessfulCount === 0) {
@@ -593,15 +647,27 @@ export async function importProviderTracks(input: {
       `已导入 ${totalSuccessfulCount} 首歌曲${failures.length > 0 ? `，${failures.length} 首失败` : ""}。`
     );
   } catch (error) {
+    if (cancelSignal?.aborted) {
+      return;
+    }
     pipelineError = error;
     throw error;
   } finally {
+    prefetchedAudio.clear();
     for (const key of pendingCandidateKeys) {
       inFlightUploadHashesRef.current.delete(key);
     }
-    const errorMsg = pipelineError instanceof Error ? pipelineError.message : pipelineError ? String(pipelineError) : undefined;
-    importTaskStore.finishTask(taskId, {
-      error: errorMsg
-    });
+    if (totalSuccessfulCount > 0) {
+      await input.syncRoomSnapshot(roomSnapshot.room.id).catch(() => undefined);
+      void input.refreshCacheLibrary().catch(() => undefined);
+    }
+    if (cancelSignal?.aborted) {
+      importTaskStore.cancelTask(taskId);
+    } else {
+      const errorMsg = pipelineError ? toProviderImportErrorMessage(pipelineError) : undefined;
+      importTaskStore.finishTask(taskId, {
+        error: errorMsg
+      });
+    }
   }
 }

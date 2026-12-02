@@ -41,6 +41,8 @@ export class RoomAudioOutput {
   private readonly broadcastStreamListeners = new Set<BroadcastStreamListener>();
   private localAudioElementGraph: LocalAudioElementGraph | null = null;
   private equalizerGains: [number, number, number, number, number] | null = null;
+  private systemAudioScale = 1;
+  private lastAppliedVolumeInput: ApplyRoomAudioVolumeInput | null = null;
   private readonly localAudioElementSources = new WeakMap<
     HTMLAudioElement,
     { context: AudioContext; source: MediaElementAudioSourceNode }
@@ -65,7 +67,10 @@ export class RoomAudioOutput {
 
   async restoreAfterBackground(input: ApplyRoomAudioVolumeInput) {
     const element = input.localAudio;
-    if (!element || !this.hasLocalAudioElementSource(element)) {
+    const shouldResumeContext = Boolean(
+      (element && this.hasLocalAudioElementSource(element)) || this.isActivated()
+    );
+    if (!shouldResumeContext) {
       this.applyVolume(input);
       return true;
     }
@@ -120,8 +125,31 @@ export class RoomAudioOutput {
     return this.equalizerGains ? [...this.equalizerGains] : null;
   }
 
+  getSystemAudioScale() {
+    return this.systemAudioScale;
+  }
+
+  setSystemAudioScale(scale: number) {
+    const normalized = Number.isFinite(scale) ? Math.min(1, Math.max(0, scale)) : 1;
+    if (this.systemAudioScale === normalized) {
+      return;
+    }
+    this.systemAudioScale = normalized;
+    if (this.lastAppliedVolumeInput) {
+      this.applyVolume(this.lastAppliedVolumeInput);
+    }
+  }
+
   applyVolume(input: ApplyRoomAudioVolumeInput) {
+    this.lastAppliedVolumeInput = {
+      localAudio: input.localAudio,
+      volume: input.volume,
+      ...(typeof input.loudnessGainDb === "number"
+        ? { loudnessGainDb: input.loudnessGainDb }
+        : {})
+    };
     const safeVolume = normalizeOutputVolume(input.volume);
+    const effectiveVolume = normalizeOutputVolume(safeVolume * this.systemAudioScale);
     const loudnessGain = typeof input.loudnessGainDb === "number"
       ? normalizeGainDb(input.loudnessGainDb)
       : input.localAudio
@@ -142,8 +170,8 @@ export class RoomAudioOutput {
         ? this.localAudioElementGraph
         : null;
       if (localGraph) {
-        if (volumeChanged || localGraph.localGain.gain.value !== safeVolume) {
-          this.setGraphVolume(localGraph, safeVolume);
+        if (volumeChanged || localGraph.localGain.gain.value !== effectiveVolume) {
+          this.setGraphVolume(localGraph, effectiveVolume);
         }
         if (loudnessChanged || (typeof input.loudnessGainDb === "number" && localGraph.normalizationGain.gain.value !== loudnessGain)) {
           this.setGraphLoudnessGain(localGraph, loudnessGain);
@@ -151,7 +179,7 @@ export class RoomAudioOutput {
         element.volume = 1;
         return;
       }
-      element.volume = normalizeOutputVolume(safeVolume * loudnessGain);
+      element.volume = normalizeOutputVolume(effectiveVolume * loudnessGain);
     }
   }
 
@@ -205,7 +233,10 @@ export class RoomAudioOutput {
         this.setGraphLoudnessGain(this.localAudioElementGraph, graphGain);
       }
       if (options?.volume !== undefined && previousRequestedVolume !== requestedVolume) {
-        this.setGraphVolume(this.localAudioElementGraph, requestedVolume);
+        this.setGraphVolume(
+          this.localAudioElementGraph,
+          normalizeOutputVolume(requestedVolume * this.systemAudioScale)
+        );
       }
       return destination?.stream ?? null;
     }
@@ -226,7 +257,7 @@ export class RoomAudioOutput {
       normalizationGain.gain.value = graphGain;
       this.elementLoudnessGains.set(element, graphGain);
       const localGain = context.createGain();
-      localGain.gain.value = requestedVolume;
+      localGain.gain.value = normalizeOutputVolume(requestedVolume * this.systemAudioScale);
 
       let equalizerChain: EqualizerFilterNodeChain | null = null;
       if (typeof context.createBiquadFilter === "function") {
@@ -361,8 +392,17 @@ export class RoomAudioOutput {
   private setGraphLoudnessGain(graph: LocalAudioElementGraph, gain: number) {
     try {
       const now = graph.context.currentTime;
-      graph.normalizationGain.gain.cancelScheduledValues(now);
-      graph.normalizationGain.gain.setValueAtTime(gain, now);
+      const gainParam = graph.normalizationGain.gain;
+      gainParam.cancelScheduledValues(now);
+      if (typeof (gainParam as unknown as { linearRampToValueAtTime?: unknown }).linearRampToValueAtTime === "function") {
+        gainParam.setValueAtTime(gainParam.value, now);
+        (gainParam as unknown as { linearRampToValueAtTime: (v: number, t: number) => void }).linearRampToValueAtTime(
+          gain,
+          now + 0.15
+        );
+      } else {
+        gainParam.setValueAtTime(gain, now);
+      }
     } catch {
       graph.normalizationGain.gain.value = gain;
     }

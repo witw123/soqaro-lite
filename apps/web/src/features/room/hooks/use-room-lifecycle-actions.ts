@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback } from "react";
 import type { Dispatch, SetStateAction } from "react";
@@ -9,6 +9,7 @@ import type { RoomStateEvent } from "@/features/room/room-state-reducer";
 import { roomAudioOutput } from "@/features/playback/room-audio-output";
 import { clearAwayRoomId } from "@/lib/domain/away-room";
 import { closeDesktopLyricsNative } from "@/features/playback/desktop-lyrics-context";
+import { runRoomViewTransition } from "@/lib/ui/room-view-transition";
 
 type RoomRouter = {
   push: (href: Route) => void;
@@ -16,6 +17,7 @@ type RoomRouter = {
 };
 
 type UseRoomLifecycleActionsInput = {
+  currentRoomId?: string | null;
   workspaceOnly: boolean;
   workspaceEntryHref: string;
   authEntryHref: string;
@@ -32,6 +34,7 @@ type UseRoomLifecycleActionsInput = {
 };
 
 export function useRoomLifecycleActions({
+  currentRoomId = null,
   workspaceOnly,
   workspaceEntryHref,
   authEntryHref,
@@ -67,6 +70,7 @@ export function useRoomLifecycleActions({
   ]);
 
   const handleLeaveRoomAction = useCallback(async () => {
+    const exitingRoomId = currentRoomId;
     setIsNavigatingRoomExit(true);
     closeDesktopLyricsNative();
     const didLeave = await leaveRoom();
@@ -77,15 +81,29 @@ export function useRoomLifecycleActions({
 
     setSuppressRoomRecovery(true);
     clearAwayRoomId();
-    dispatchRoomStateEvent({ type: "local-reset" });
-    setPlaylists([]);
     if (workspaceOnly) {
-      router.replace(workspaceEntryHref as Route);
+      runRoomViewTransition(
+        "room-exit",
+        () => {
+          router.replace(workspaceEntryHref as Route);
+        },
+        {
+          roomId: exitingRoomId,
+          onFinished: () => {
+            dispatchRoomStateEvent({ type: "local-reset" });
+            setPlaylists([]);
+            setIsNavigatingRoomExit(false);
+          }
+        }
+      );
       return;
     }
 
+    dispatchRoomStateEvent({ type: "local-reset" });
+    setPlaylists([]);
     setIsNavigatingRoomExit(false);
   }, [
+    currentRoomId,
     dispatchRoomStateEvent,
     leaveRoom,
     router,
@@ -97,6 +115,7 @@ export function useRoomLifecycleActions({
   ]);
 
   const handleDeleteRoomAction = useCallback(async () => {
+    const exitingRoomId = currentRoomId;
     setIsNavigatingRoomExit(true);
     closeDesktopLyricsNative();
     const didDelete = await deleteRoom();
@@ -107,15 +126,29 @@ export function useRoomLifecycleActions({
 
     setSuppressRoomRecovery(true);
     clearAwayRoomId();
-    dispatchRoomStateEvent({ type: "local-reset" });
-    setPlaylists([]);
     if (workspaceOnly) {
-      router.replace(workspaceEntryHref as Route);
+      runRoomViewTransition(
+        "room-exit",
+        () => {
+          router.replace(workspaceEntryHref as Route);
+        },
+        {
+          roomId: exitingRoomId,
+          onFinished: () => {
+            dispatchRoomStateEvent({ type: "local-reset" });
+            setPlaylists([]);
+            setIsNavigatingRoomExit(false);
+          }
+        }
+      );
       return;
     }
 
+    dispatchRoomStateEvent({ type: "local-reset" });
+    setPlaylists([]);
     setIsNavigatingRoomExit(false);
   }, [
+    currentRoomId,
     dispatchRoomStateEvent,
     deleteRoom,
     router,

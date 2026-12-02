@@ -3,7 +3,6 @@
 import { memo } from "react";
 import type {
   AuthSession,
-  RoomMediaConnectionState,
   RoomSnapshot,
   TrackMeta
 } from "@soqaro/shared";
@@ -14,14 +13,11 @@ import type { useRoomPageRoomActions } from "@/features/room/hooks/use-room-page
 import type { useRoomClipboardActions } from "@/components/room/hooks/use-room-clipboard-actions";
 import type { useRoomPageState } from "@/features/room/hooks/use-room-page-state";
 import type { RoomPlaybackBarrierClock } from "@/features/playback/room-playback-clock";
-import { RoomsHomePage } from "@/components/room-home";
 import { RoomWorkspace } from "@/components/room/RoomWorkspace";
 
 export type RoomWorkspaceSectionProps = {
-  isRoomAway: boolean;
-  awayRoomId: string | null;
-  onResumeRoom: () => void;
   onAwayRoom: () => void;
+  onRetryRecovery?: () => void;
   activeSession: AuthSession | null;
   statusMessage: string;
   workspaceViewModel: ReturnType<typeof useRoomWorkspaceViewModel>;
@@ -35,7 +31,6 @@ export type RoomWorkspaceSectionProps = {
   canReorderQueue: boolean;
   uploads: ReturnType<typeof useTrackUploads>;
   playlists: ReturnType<typeof useRoomPageState>["playlists"];
-  mediaConnectionState: RoomMediaConnectionState;
   workspaceEntryHref: string;
   authEntryHref: string;
   isNavigatingRoomExit: boolean;
@@ -52,10 +47,8 @@ export type RoomWorkspaceSectionProps = {
 };
 
 function RoomWorkspaceSectionComponent({
-  isRoomAway,
-  awayRoomId,
-  onResumeRoom,
   onAwayRoom,
+  onRetryRecovery,
   activeSession,
   statusMessage,
   workspaceViewModel,
@@ -69,7 +62,6 @@ function RoomWorkspaceSectionComponent({
   canReorderQueue,
   uploads,
   playlists,
-  mediaConnectionState,
   workspaceEntryHref,
   authEntryHref,
   isNavigatingRoomExit,
@@ -88,16 +80,6 @@ function RoomWorkspaceSectionComponent({
   const isHostControlledRoom = roomType === "request" || roomType === "radio";
   const isRoomHost = !!activeSession && roomSnapshot?.room.hostId === activeSession.userId;
 
-  if (isRoomAway) {
-    return (
-      <RoomsHomePage
-        awayRoomId={awayRoomId}
-        hasBottomPlayer
-        onResumeAwayRoom={onResumeRoom}
-      />
-    );
-  }
-
   return (
     <RoomWorkspace
       activeSession={activeSession}
@@ -114,11 +96,8 @@ function RoomWorkspaceSectionComponent({
       uploadedTracks={uploads.uploadedTracks}
       localStorageSummary={uploads.localStorageSummary}
       playlists={playlists}
-      onCleanLocalStorage={uploads.cleanLocalStorage}
-      onRefreshLocalStorage={uploads.refreshCacheLibrary}
       onImportCachedTrack={uploads.importCachedTrack}
       onSaveTrackToLocal={uploads.saveTrackToLocal}
-      onSavePlaylistFromQueue={roomActions.savePlaylistFromQueue}
       onLoadPlaylistIntoRoom={roomActions.loadPlaylistIntoRoom}
       onImportNeteaseTrack={uploads.handleNeteaseTrackImport}
       onImportQqMusicTrack={uploads.handleQqMusicTrackImport}
@@ -126,15 +105,10 @@ function RoomWorkspaceSectionComponent({
       onImportNeteaseTracks={uploads.handleNeteaseTrackImports}
       onImportQqMusicTracks={uploads.handleQqMusicTrackImports}
       onImportBilibiliTracks={uploads.handleBilibiliTrackImports}
-      onUpdatePlaylistTitle={roomActions.updatePlaylistTitle}
-      onUpdatePlaylistTracks={roomActions.updatePlaylistTracks}
       onUpdateRoom={roomActions.updateRoom}
       onUpdateMemberPermissions={roomActions.updateMemberPermissions}
       onRemoveMember={roomActions.removeMember}
       onDeletePlaylist={roomActions.deletePlaylist}
-      connectedPeersCount={workspaceViewModel.connectedPeersCount}
-      mediaConnectionState={mediaConnectionState}
-      mediaConnectedPeersCount={workspaceViewModel.mediaConnectedPeersCount}
       peerDiagnostics={workspaceViewModel.workspacePeerDiagnostics.peerDiagnostics}
       peerRecentEvents={workspaceViewModel.workspacePeerDiagnostics.peerRecentEvents}
       localMemberState={workspaceViewModel.localMemberState}
@@ -147,6 +121,7 @@ function RoomWorkspaceSectionComponent({
       isRecoveringRoom={isRecoveringRoom}
       isRoomTransitionPending={workspaceViewModel.isRoomTransitionPending}
       onClearIdentity={roomActions.handleClearIdentity}
+      onRetryRecovery={onRetryRecovery}
       onCopyJoinCode={clipboardActions.handleCopyJoinCode}
       onShareRoom={clipboardActions.handleShareRoom}
       onAwayRoom={onAwayRoom}
@@ -171,7 +146,6 @@ function RoomWorkspaceSectionComponent({
       onDiagnosticsVisibilityChange={onDiagnosticsVisibilityChange}
       onSeek={onSeek}
       socket={socket}
-      playerSlot={null}
     />
   );
 }

@@ -10,7 +10,7 @@ import {
   FolderIcon
 } from "@/components/icons/DiscoverIcons";
 
-const githubRepositoryUrl = "https://github.com/witw123/soqaro-lite";
+const githubRepositoryUrl = "https://github.com/witw123/soqaro";
 
 /**
  * Three distinct room collaboration modes
@@ -48,7 +48,7 @@ const roomModes = [
     subtitle: "Radio / On-Air Broadcast",
     badge: "广播策展",
     badgeTone: "border-teal-500/30 bg-teal-500/10 text-teal-400",
-    description: "适合个人音乐广播、深夜声波漫游与策展分享。房主独占播控权并开启自动续播探索，全员沉浸在连续不间断的流动声波中，支持实时打 Call 互动互动。",
+    description: "适合个人音乐广播、深夜声波漫游与策展分享。房主独占播控权并开启自动续播探索，全员沉浸在连续不间断的流动声波中，支持实时打 Call 互动。",
     highlights: [
       "主理人广播策展，智能自动续播",
       "轻量打 Call 浮动粒子实时同屏反馈",
@@ -117,6 +117,8 @@ export function ProductLandingPage() {
 
   return (
     <main className="relative min-h-[calc(100*var(--app-dvh))] bg-[#090a0f] text-foreground font-sans selection:bg-accent/30 selection:text-white">
+      <a className="skip-link" href="#landing-main">跳到主要内容</a>
+
       {/* Navigation TopBar */}
       <TopBar activeSession={null} variant="marketing" />
 
@@ -126,7 +128,7 @@ export function ProductLandingPage() {
       </div>
 
       {/* Hero Section */}
-      <section className="mx-auto flex w-full max-w-5xl flex-col items-center px-4 pt-16 pb-20 text-center sm:px-6 sm:pt-24 sm:pb-24">
+      <section id="landing-main" tabIndex={-1} className="mx-auto flex w-full max-w-5xl flex-col items-center px-4 pt-16 pb-20 text-center outline-none sm:px-6 sm:pt-24 sm:pb-24">
         {/* Eyebrow badge */}
         <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1 text-xs font-medium text-white/80">
           <span className="h-1.5 w-1.5 rounded-full bg-accent" />
@@ -361,7 +363,7 @@ export function ProductLandingPage() {
 
           <div className="mt-6 rounded-xl border border-white/[0.08] bg-black/40 p-4 font-mono text-xs text-white/80 overflow-x-auto hide-scrollbar">
             <div className="text-white/40 select-none mb-1"># 快速本地启动 Monorepo 全栈工作区</div>
-            <div className="text-emerald-400">git clone https://github.com/witw123/soqaro-lite.git</div>
+            <div className="text-emerald-400">git clone https://github.com/witw123/soqaro.git</div>
             <div>cd soqaro && pnpm install</div>
             <div className="text-accent">pnpm dev</div>
           </div>

@@ -4,6 +4,14 @@ import React, { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { RoomDialog } from "./RoomDialog";
 
+export function parseJoinCodeInput(rawValue: string): string {
+  const matched = rawValue.match(/房间码[:：]\s*([A-Za-z0-9]{4,12})/);
+  if (matched?.[1]) {
+    return matched[1].toUpperCase();
+  }
+  return rawValue.toUpperCase();
+}
+
 export function JoinCodeDialogModal({
   onClose,
   onSubmit,
@@ -34,42 +42,43 @@ export function JoinCodeDialogModal({
 
   return (
     <RoomDialog
+      description="输入 6 位房间码，加入公开或私密房间。"
       onClose={onClose}
-      title="输入房间码"
+      title="输入房间码加入"
     >
       <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
-        <label className="flex flex-col gap-1.5 text-xs font-medium text-foreground" htmlFor="join-code-input">
+        <label className="flex flex-col gap-2 text-sm text-foreground" htmlFor="join-code-input">
           房间码
           <input
             autoCapitalize="characters"
             autoCorrect="off"
-            className="w-full rounded-md border-[0.5px] border-surface-border bg-background px-3 py-2 text-xs font-mono uppercase tracking-widest text-foreground outline-none focus:border-accent focus:ring-1 focus:ring-accent"
+            className="w-full rounded-xl border border-surface-border bg-background px-3 py-2.5 font-mono uppercase text-foreground outline-none focus:border-accent focus:ring-1 focus:ring-accent"
             data-testid="join-code-input"
             id="join-code-input"
             onChange={(event) => {
               setLocalError(null);
-              setCode(event.target.value.toUpperCase());
+              setCode(parseJoinCodeInput(event.target.value));
             }}
-            placeholder="例如 829104"
+            placeholder="输入 6 位房间码"
             spellCheck="false"
             value={code}
           />
         </label>
         {displayedError ? (
           <p
-            className="animate-fade-in rounded-md bg-red-950/20 border-[0.5px] border-red-800/40 px-3 py-2 text-xs text-red-400"
+            className="animate-fade-in rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-300"
             data-testid="room-home-status"
             role="alert"
           >
             {displayedError}
           </p>
         ) : null}
-        <div className="flex justify-end gap-2 pt-1">
-          <Button onClick={onClose} size="sm" type="button" variant="ghost">
+        <div className="flex justify-end gap-2 pt-2">
+          <Button onClick={onClose} type="button" variant="ghost">
             取消
           </Button>
-          <Button data-testid="join-code-submit" disabled={isPending} size="sm" type="submit">
-            {isPending ? "正在连接…" : "进入房间"}
+          <Button data-testid="join-code-submit" disabled={isPending} type="submit">
+            {isPending ? "进入中…" : "进入房间"}
           </Button>
         </div>
       </form>

@@ -8,6 +8,12 @@ const opusFrameSize = 960
 // Seek preroll is represented by overlapping source samples and playback
 // trim metadata; it must not be encoded into OpusHead pre-skip.
 export const opusPreSkipSamples = 312
+const opusApplicationIds = {
+	voip: 2048,
+	audio: 2049,
+	lowdelay: 2051
+}
+const validOpusSampleRates = new Set([8000, 12000, 16000, 24000, 48000])
 
 /**
  * Ogg Opus encoder — browser + Node
@@ -32,26 +38,14 @@ export default async function opus(opts) {
 	let nch = opts.channels || 1
 	let bitrate = (opts.bitrate || 64) * 1000
 
-	const nativeEncoder = await createNativeWebCodecsEncoder({
-		rate,
-		channels: nch,
-		bitrate
-	})
-	if (nativeEncoder) return nativeEncoder
-
-	let mod = await import('opusscript')
-	let OpusScript = mod.default || mod
 	let app = opts.application || 'audio'
-
-	let appConst = app === 'voip' ? OpusScript.Application.VOIP
-		: app === 'lowdelay' ? OpusScript.Application.RESTRICTED_LOWDELAY
-		: OpusScript.Application.AUDIO
+	let appConst = opusApplicationIds[app] || opusApplicationIds.audio
 
 	let OPUS_RATE = opusSampleRate
 	let FRAME_SIZE = opusFrameSize // 20ms at 48kHz
 	let ratio = OPUS_RATE / rate
 
-	let enc = await createOpusScript(OpusScript, OPUS_RATE, nch, appConst)
+	let enc = await createWasmOpusEncoder(OPUS_RATE, nch, appConst)
 	enc.setBitrate(bitrate)
 
 	let serial = (Math.random() * 0xFFFFFFFF) >>> 0
@@ -299,171 +293,49 @@ export default async function opus(opts) {
 	}
 }
 
-async function createNativeWebCodecsEncoder({ rate, channels, bitrate }) {
-	if (rate !== opusSampleRate || typeof globalThis === "undefined") return null
+let wasmModulePromise = null
 
-	const AudioEncoderConstructor = globalThis.AudioEncoder
-	const AudioDataConstructor = globalThis.AudioData
-	if (
-		typeof AudioEncoderConstructor !== "function" ||
-		typeof AudioDataConstructor !== "function" ||
-		typeof AudioEncoderConstructor.isConfigSupported !== "function"
-	) {
-		return null
+async function loadWasmBinary() {
+	const wasmUrl = new URL("./opusscript_native_wasm.wasm", import.meta.url)
+	if (wasmUrl.protocol === "file:") {
+		const { readFile } = await import(/* webpackIgnore: true */ "node:fs/promises")
+		return new Uint8Array(await readFile(wasmUrl))
 	}
-
-	const config = {
-		codec: "opus",
-		sampleRate: opusSampleRate,
-		numberOfChannels: channels,
-		bitrate
+	const response = await fetch(wasmUrl)
+	if (!response.ok) {
+		throw new Error(`Unable to load Opus WASM (${response.status}).`)
 	}
-	try {
-		const support = await AudioEncoderConstructor.isConfigSupported(config)
-		if (support.supported === false) return null
-		return new NativeWebCodecsEncoder(
-			AudioEncoderConstructor,
-			AudioDataConstructor,
-			config
-		)
-	} catch {
-		return null
-	}
+	return new Uint8Array(await response.arrayBuffer())
 }
 
-class NativeWebCodecsEncoder {
-	constructor(AudioEncoderConstructor, AudioDataConstructor, config) {
-		this.AudioDataConstructor = AudioDataConstructor
-		this.config = config
-		this.outputChunks = null
-		this.encoderError = null
-		this.configured = false
-		this.encoder = new AudioEncoderConstructor({
-			output: (chunk) => {
-				if (!this.outputChunks) return
-				const data = new Uint8Array(chunk.byteLength)
-				chunk.copyTo(data)
-				this.outputChunks.push({
-					data,
-					durationUs: Number.isFinite(chunk.duration) && chunk.duration > 0
-						? chunk.duration
-						: 20_000
-				})
-			},
-			error: (error) => {
-				this.encoderError = error instanceof Error ? error : new Error("Native Opus encoding failed.")
-			}
+async function getWasmModule() {
+	if (!wasmModulePromise) {
+		wasmModulePromise = (async () => {
+			const wasmBinary = await loadWasmBinary()
+			const module = await createWasmModule({ wasmBinary })
+			return module.ready ? await module.ready : module
+		})().catch((error) => {
+			wasmModulePromise = null
+			throw error
 		})
 	}
-
-	async encodeIndependent(channels) {
-		const inputLength = channels[0]?.length ?? 0
-		if (inputLength <= 0) throw new Error("Cannot encode an empty audio segment.")
-
-		const frameCount = Math.max(opusFrameSize, Math.ceil(inputLength / opusFrameSize) * opusFrameSize)
-		const planarPcm = new Float32Array(frameCount * this.config.numberOfChannels)
-		for (let channelIndex = 0; channelIndex < this.config.numberOfChannels; channelIndex += 1) {
-			const channel = channels[channelIndex] || channels[0]
-			planarPcm.set(channel.subarray(0, Math.min(inputLength, frameCount)), channelIndex * frameCount)
-		}
-
-		this.outputChunks = []
-		this.encoderError = null
-		if (this.configured) this.encoder.reset()
-		this.encoder.configure(this.config)
-		this.configured = true
-
-		const audioData = new this.AudioDataConstructor({
-			format: "f32-planar",
-			sampleRate: opusSampleRate,
-			numberOfFrames: frameCount,
-			numberOfChannels: this.config.numberOfChannels,
-			timestamp: 0,
-			data: planarPcm
-		})
-		try {
-			this.encoder.encode(audioData, { keyFrame: true })
-		} finally {
-			audioData.close()
-		}
-		await this.encoder.flush()
-		if (this.encoderError) throw this.encoderError
-
-		const chunks = this.outputChunks
-		this.outputChunks = null
-		if (!chunks || chunks.length === 0) {
-			throw new Error("Native Opus encoder returned no packets.")
-		}
-
-		const serial = (Math.random() * 0xFFFFFFFF) >>> 0
-		let pageSequence = 0
-		let granule = 0n
-		const pages = [
-			oggPage(opusHead(this.config.numberOfChannels, opusPreSkipSamples, opusSampleRate), serial, pageSequence++, 0n, 0x02),
-			oggPage(opusTags(), serial, pageSequence++, 0n, 0x00)
-		]
-		for (let index = 0; index < chunks.length; index += 1) {
-			const chunk = chunks[index]
-			const durationSamples = Math.max(1, Math.round((chunk.durationUs / 1_000_000) * opusSampleRate))
-			granule += BigInt(durationSamples)
-			pages.push(oggPage(
-				chunk.data,
-				serial,
-				pageSequence++,
-				granule,
-				index === chunks.length - 1 ? 0x04 : 0x00
-			))
-		}
-		return concat(pages)
-	}
-
-	encode() {
-		throw new Error("Native WebCodecs encoder only supports independent segments.")
-	}
-
-	flush() {
-		return new Uint8Array(0)
-	}
-
-	free() {
-		if (this.encoder) {
-			this.encoder.close()
-			this.encoder = null
-		}
-		this.outputChunks = null
-	}
+	return wasmModulePromise
 }
 
-let browserWasmModulePromise = null
-
-async function createOpusScript(OpusScript, samplingRate, channels, application) {
-	// Dedicated workers can use the native WebAssembly build, but opusscript's
-	// default loader cannot resolve its .wasm file after Next bundles the worker.
-	// Feed the binary explicitly and keep asm.js as a compatibility fallback.
-	if (typeof self !== "undefined") {
-		try {
-			if (!browserWasmModulePromise) {
-				browserWasmModulePromise = (async () => {
-					const response = await fetch(new URL("./opusscript_native_wasm.wasm", import.meta.url))
-					if (!response.ok) throw new Error(`Unable to load Opus WASM (${response.status}).`)
-					return createWasmModule({ wasmBinary: await response.arrayBuffer() })
-				})()
-			}
-			return new BrowserOpusScript(
-				await browserWasmModulePromise,
-				samplingRate,
-				channels,
-				application
-			)
-		} catch {
-			return new OpusScript(samplingRate, channels, application, { wasm: false })
-		}
-	}
-	return new OpusScript(samplingRate, channels, application, { wasm: true })
+async function createWasmOpusEncoder(samplingRate, channels, application) {
+	return new WasmOpusEncoder(
+		await getWasmModule(),
+		samplingRate,
+		channels,
+		application
+	)
 }
 
-class BrowserOpusScript {
+class WasmOpusEncoder {
 	constructor(native, samplingRate, channels, application) {
+		if (!validOpusSampleRates.has(samplingRate)) {
+			throw new RangeError(`${samplingRate} is an invalid sampling rate.`)
+		}
 		this.native = native
 		this.channels = channels
 		this.handler = new native.OpusScriptHandler(samplingRate, channels, application)
@@ -473,7 +345,6 @@ class BrowserOpusScript {
 			this.inPCMPointer,
 			this.inPCMPointer + this.inPCMLength
 		)
-		this.inOpusPointer = native._malloc(maxPacketSize)
 		this.outOpusPointer = native._malloc(maxPacketSize)
 	}
 
@@ -503,9 +374,9 @@ class BrowserOpusScript {
 	}
 
 	delete() {
+		if (!this.handler) return
 		this.native.OpusScriptHandler.destroy_handler(this.handler)
 		this.native._free(this.inPCMPointer)
-		this.native._free(this.inOpusPointer)
 		this.native._free(this.outOpusPointer)
 		this.handler = null
 	}

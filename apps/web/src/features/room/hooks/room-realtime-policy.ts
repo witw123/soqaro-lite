@@ -2,6 +2,7 @@
 
 import type { PeerSignalMessage, PlaybackSnapshot, RoomSnapshot } from "@soqaro/shared";
 import { shouldReplacePlaybackSnapshot } from "@/lib/domain/soqaro-ui";
+import { resolveRoomPlaybackPositionMs } from "@/features/playback/room-playback-clock";
 
 export function createRoomRealtimeEventGate(initialSnapshot?: RoomSnapshot | null) {
   let latestRoomRevision = initialSnapshot?.room.roomRevision ?? 0;
@@ -73,16 +74,6 @@ export function createRoomRealtimeEventGate(initialSnapshot?: RoomSnapshot | nul
     }
   };
 }
-export function isSocketDisconnectGraceActive(disconnectGraceUntilMs: number | null, now = Date.now()) {
-  return typeof disconnectGraceUntilMs === "number" && disconnectGraceUntilMs > now;
-}
-
-export function shouldSuppressPlaybackWatchdogEscalation(input: {
-  recoverySuppressedReason: string | null;
-  socketDisconnectGraceActive: boolean;
-}) {
-  return input.recoverySuppressedReason !== null || input.socketDisconnectGraceActive;
-}
 
 export function shouldResyncSnapshotForPlaybackPatch(input: {
   currentSnapshot: RoomSnapshot | null | undefined;
@@ -129,13 +120,11 @@ export function shouldExitRoomOnSnapshotMissing(input: {
 export function resolveRoomRealtimeSnapshotInputs(input: {
   roomSnapshot: RoomSnapshot | null;
   activeSessionId: string | null | undefined;
-  fallbackUploadedTrackIds: string[];
 }) {
   const localMemberPresence =
     input.roomSnapshot?.room.members.find((member) => member.id === input.activeSessionId) ??
     null;
-  const snapshotTrackIds =
-    input.roomSnapshot?.tracks.map((track) => track.id) ?? input.fallbackUploadedTrackIds;
+  const snapshotTrackIds = input.roomSnapshot?.tracks.map((track) => track.id) ?? [];
 
   return {
     snapshotRoomId: input.roomSnapshot?.room.id ?? null,
@@ -231,4 +220,45 @@ export function resolveRoomSnapshotWatchdogAction(input: {
     resyncRoomId: input.snapshotRoomId,
     shouldRequestResync: true
   };
+}
+
+export function isSoloRoomPlaybackOverdue(input: {
+  roomSnapshot: RoomSnapshot | null | undefined;
+  nowMs: number;
+  graceMs?: number;
+}) {
+  const snapshot = input.roomSnapshot;
+  const playback = snapshot?.room.playback;
+  if (!snapshot || playback?.status !== "playing" || !playback.currentTrackId) {
+    return false;
+  }
+  const track = snapshot.tracks.find((item) => item.id === playback.currentTrackId);
+  if (!track || track.durationMs <= 0) {
+    return false;
+  }
+  const positionMs = resolveRoomPlaybackPositionMs(playback, 0, input.nowMs);
+  return positionMs >= track.durationMs + (input.graceMs ?? 2_000);
+}
+
+export function shouldResubscribeAfterPresenceOutcome(input: {
+  timedOut: boolean;
+  ack?: { ok?: boolean; reason?: string } | null;
+  socketConnected: boolean;
+  lastResubscribeAtMs: number | null;
+  nowMs: number;
+  cooldownMs: number;
+}) {
+  if (!input.socketConnected) {
+    return false;
+  }
+  if (!input.timedOut && input.ack?.ok === true) {
+    return false;
+  }
+  if (
+    input.lastResubscribeAtMs !== null &&
+    input.nowMs - input.lastResubscribeAtMs < input.cooldownMs
+  ) {
+    return false;
+  }
+  return true;
 }

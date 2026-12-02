@@ -1,5 +1,5 @@
-﻿import { useEffect, useRef, type MutableRefObject, type SetStateAction, type Dispatch } from "react";
-import type { GuestSession, RoomSnapshot } from "@soqaro/shared";
+import { useEffect, useRef, type MutableRefObject, type SetStateAction, type Dispatch } from "react";
+import type { AuthSession, RoomSnapshot } from "@soqaro/shared";
 import {
   getCachedLibraryTrack,
   getCachedLibraryTrackSummary
@@ -18,9 +18,10 @@ import {
 import { persistRoomSnapshotToLocalRepository } from "@/features/library/local-room-storage";
 
 type UploadRuntimeEffectsInput = {
-  activeSession: GuestSession | null;
+  activeSession: AuthSession | null;
   cacheLibraryVersion: number;
   cacheLibraryTracksRef: MutableRefObject<Map<string, CachedLibraryTrack>>;
+  inFlightUploadHashesRef?: MutableRefObject<Set<string>>;
   roomSnapshot: RoomSnapshot | null;
   roomCatalogKey: string;
   roomTrackIdsKey: string;
@@ -33,6 +34,7 @@ export function useUploadRuntimeEffects({
   activeSession,
   cacheLibraryVersion,
   cacheLibraryTracksRef,
+  inFlightUploadHashesRef,
   roomSnapshot,
   roomCatalogKey,
   roomTrackIdsKey,
@@ -68,6 +70,10 @@ export function useUploadRuntimeEffects({
       return;
     }
 
+    if (inFlightUploadHashesRef && inFlightUploadHashesRef.current.size > 0) {
+      return;
+    }
+
     const missingOwnedTracks = roomSnapshot.tracks.filter(
       (track) =>
         track.ownerSessionId === activeSession.userId &&
@@ -85,8 +91,7 @@ export function useUploadRuntimeEffects({
         getCachedLibraryTrackSummary,
         getCachedLibraryTrack,
         getLocalAudioCacheFile,
-        getLocalAudioFile,
-        createObjectUrl: (file) => URL.createObjectURL(file)
+        getLocalAudioFile
       });
 
       applyOwnedUploadRehydrationResult({
@@ -104,6 +109,7 @@ export function useUploadRuntimeEffects({
     activeSession,
     cacheLibraryVersion,
     cacheLibraryTracksRef,
+    inFlightUploadHashesRef,
     roomSnapshot?.room.id,
     roomSnapshot?.tracks,
     setUploadedTracks,
@@ -115,9 +121,24 @@ export function useUploadRuntimeEffects({
     if (!snapshot?.room.id || !roomCatalogKey) {
       return;
     }
+    if (inFlightUploadHashesRef && inFlightUploadHashesRef.current.size > 0) {
+      return;
+    }
 
-    void persistRoomSnapshotToLocalRepository(snapshot).catch(() => undefined);
-  }, [roomCatalogKey]);
+    const timer = setTimeout(() => {
+      if (inFlightUploadHashesRef && inFlightUploadHashesRef.current.size > 0) {
+        return;
+      }
+      const latestSnapshot = latestRoomSnapshotRef.current;
+      if (latestSnapshot?.room.id) {
+        void persistRoomSnapshotToLocalRepository(latestSnapshot).catch(() => undefined);
+      }
+    }, 800);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [cacheLibraryVersion, inFlightUploadHashesRef, roomCatalogKey]);
 
   useEffect(() => {
     return () => {

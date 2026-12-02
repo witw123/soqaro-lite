@@ -192,12 +192,7 @@ export async function request<T>(
     return JSON.parse(rawBody) as T;
   }
 
-  // If the server returns HTML (e.g. SPA fallback on static hosting/Capacitor),
-  // throw an error instead of returning raw HTML string to prevent type errors.
-  throw new SoqaroApiError(
-    `API endpoint ${path} returned non-JSON response (${contentType || "unknown"})`,
-    null
-  );
+  return rawBody as T;
 }
 
 const STREAM_READ_CHUNK_TIMEOUT_MS = 15_000;
@@ -208,17 +203,22 @@ async function readStreamChunkWithTimeout(
   outerSignal?: AbortSignal
 ): Promise<{ done: boolean; value?: Uint8Array }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
   const timeoutPromise = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error("网络流数据传输超时")), timeoutMs);
   });
   const abortPromise = new Promise<never>((_, reject) => {
     if (outerSignal?.aborted) return reject(new Error("Download aborted"));
-    outerSignal?.addEventListener("abort", () => reject(new Error("Download aborted")), { once: true });
+    onAbort = () => reject(new Error("Download aborted"));
+    outerSignal?.addEventListener("abort", onAbort, { once: true });
   });
   try {
     return await Promise.race([reader.read(), timeoutPromise, abortPromise]);
   } finally {
     clearTimeout(timer);
+    if (onAbort) {
+      outerSignal?.removeEventListener("abort", onAbort);
+    }
   }
 }
 
@@ -652,14 +652,23 @@ export async function downloadDirectTrack(input: DirectAudioDownloadInput): Prom
       .map((url) => upgradeDirectUrl(url));
 
     // 1. 本地直连并发分段拉取（对网易云等允许 CORS 的 CDN，在用户本地端极速拉取并拥有实时平滑进度）
-    // 过滤掉浏览器/Webview 无法发送自定义 Referer 防盗链请求头的 CDN 域名（如 bilibili / bilivideo）
+    // 过滤掉浏览器/Webview 无法发送自定义 Referer 防盗链请求头的 CDN 域名（含 B 站与 PCDN 域名）
+    const refererProtectedSuffixes = [
+      "bilivideo.com",
+      "bilivideo.cn",
+      "hdslb.com",
+      "bilibili.com",
+      "mountaintoys.cn",
+      "szbdyd.com",
+      "akamaized.net",
+      "biliapi.net",
+      "acgvideo.com"
+    ];
     const directProbeableCandidates = candidates.filter((url) => {
       try {
         const hostname = new URL(url).hostname.toLowerCase();
-        return (
-          !hostname.endsWith("bilivideo.com") &&
-          !hostname.endsWith("hdslb.com") &&
-          !hostname.endsWith("bilibili.com")
+        return !refererProtectedSuffixes.some(
+          (suffix) => hostname === suffix || hostname.endsWith(`.${suffix}`)
         );
       } catch {
         return false;
@@ -711,15 +720,20 @@ export async function downloadDirectTrack(input: DirectAudioDownloadInput): Prom
             concurrentParts: 1
           });
           let timer: ReturnType<typeof setTimeout> | undefined;
+          let onAbort: (() => void) | undefined;
           const timeoutPromise = new Promise<never>((_, reject) => {
             timer = setTimeout(() => reject(new Error(`本地直连下载超时: ${directUrl}`)), 30_000);
-            input.signal?.addEventListener("abort", () => reject(new Error("Download aborted")), { once: true });
+            onAbort = () => reject(new Error("Download aborted"));
+            input.signal?.addEventListener("abort", onAbort, { once: true });
           });
           let res: { dataBase64: string; contentType: string; contentLength: number } | undefined;
           try {
             res = await Promise.race([invokePromise, timeoutPromise]);
           } finally {
             clearTimeout(timer);
+            if (onAbort) {
+              input.signal?.removeEventListener("abort", onAbort);
+            }
           }
           if (res && res.dataBase64) {
             const rawBlob = base64ToBlob(res.dataBase64, res.contentType || resolved.mimeType || "audio/mpeg");

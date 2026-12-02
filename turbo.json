@@ -3,7 +3,11 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", ".next/**", "out/**"]
+      "outputs": ["dist/**", ".next/**"]
+    },
+    "pack": {
+      "dependsOn": ["build"],
+      "outputs": ["release/**"]
     },
     "dev": {
       "cache": false,

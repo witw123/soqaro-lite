@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   PlaybackAssetManifest,
   PlaybackSnapshot
@@ -1026,6 +1026,239 @@ describe("SegmentedOpusEngine", () => {
     });
 
     expect(sources).toHaveLength(sourceCountAfterResume);
+    engine.destroy();
+  });
+
+  it("prunes stale completed keys and ahead queues when promoting a gapless loop", async () => {
+    const { context } = createContext();
+    vi.spyOn(roomAudioOutput, "getSharedAudioContext").mockReturnValue(context);
+    const engine = new SegmentedOpusEngine();
+    const serverNowMs = Date.now();
+    const transitionAt = new Date(serverNowMs + 12_000).toISOString();
+    const initialPlayback = playback(serverNowMs);
+
+    await engine.sync({
+      manifest,
+      playback: initialPlayback,
+      serverNowMs,
+      volume: 0.7,
+      getUnit: async (unitIndex) => unit(unitIndex),
+      gaplessNext: {
+        transition: {
+          trackId: "track_1",
+          queueItemId: "queue_1",
+          playbackAssetId: manifest.assetId,
+          durationMs: manifest.durationMs,
+          transitionAt,
+          sourceSessionId: "user_a",
+          sourcePeerId: "peer_a"
+        },
+        manifest,
+        getUnit: async (unitIndex) => unit(unitIndex)
+      }
+    });
+
+    const internals = engine as unknown as {
+      completed: Set<string>;
+      aheadQueues: Map<string, { units: Map<number, unknown>; decoded: Map<number, unknown> }>;
+    };
+    const staleCompletedKey = `${manifest.assetId}:${initialPlayback.startAt}:0`;
+    const promotedCompletedKey = `${manifest.assetId}:${transitionAt}:0`;
+    internals.completed.add(staleCompletedKey);
+    internals.completed.add(promotedCompletedKey);
+    internals.aheadQueues.set(`${manifest.assetId}:1:${initialPlayback.startAt}`, {
+      units: new Map([[5, unit(5)]]),
+      decoded: new Map()
+    });
+
+    await engine.sync({
+      manifest,
+      playback: {
+        ...initialPlayback,
+        mediaEpoch: 2,
+        playbackRevision: 2,
+        startAt: transitionAt,
+        startedAt: transitionAt
+      },
+      serverNowMs: serverNowMs + 12_000,
+      volume: 0.7,
+      getUnit: async (unitIndex) => unit(unitIndex)
+    });
+
+    expect(internals.completed.has(staleCompletedKey)).toBe(false);
+    expect(internals.completed.has(promotedCompletedKey)).toBe(true);
+    expect(internals.aheadQueues.has(`${manifest.assetId}:1:${initialPlayback.startAt}`)).toBe(false);
+    engine.destroy();
+  });
+
+  it("transitions to ended when current track finishes even while gaplessNext units remain scheduled", async () => {
+    const { context, sources } = createContext();
+    vi.spyOn(roomAudioOutput, "getSharedAudioContext").mockReturnValue(context);
+    const engine = new SegmentedOpusEngine();
+    const serverNowMs = Date.now();
+    const roomPlayback = playback(serverNowMs);
+    const nextManifest = {
+      ...manifest,
+      assetId: "e".repeat(64)
+    } as PlaybackAssetManifest;
+    const transitionAt = new Date(serverNowMs + 11_000).toISOString();
+
+    await engine.sync({
+      manifest,
+      playback: roomPlayback,
+      serverNowMs,
+      volume: 0.7,
+      getUnit: async (unitIndex) => unit(unitIndex),
+      gaplessNext: {
+        transition: {
+          trackId: "track_2",
+          queueItemId: "queue_2",
+          playbackAssetId: nextManifest.assetId,
+          durationMs: nextManifest.durationMs,
+          transitionAt,
+          sourceSessionId: "user_a",
+          sourcePeerId: "peer_a"
+        },
+        manifest: nextManifest,
+        getUnit: async (unitIndex) => ({
+          ...unit(unitIndex),
+          assetId: nextManifest.assetId,
+          unitId: `${nextManifest.assetId}:${unitIndex}`
+        })
+      }
+    });
+
+    // Only mark current track sources as ended; gaplessNext sources stay scheduled.
+    sources.slice(0, manifest.unitCount).forEach((source) => source.onended?.());
+    const ended = await engine.sync({
+      manifest,
+      playback: roomPlayback,
+      serverNowMs: serverNowMs + 11_500,
+      volume: 0.7,
+      getUnit: async (unitIndex) => unit(unitIndex)
+    });
+
+    expect(ended.state).toBe("ended");
+    engine.destroy();
+  });
+
+  it("falls back to timeline reset instead of promoting an empty pendingTransition", async () => {
+    const { context } = createContext();
+    vi.spyOn(roomAudioOutput, "getSharedAudioContext").mockReturnValue(context);
+    const engine = new SegmentedOpusEngine();
+    const serverNowMs = Date.now();
+    const initialPlayback = playback(serverNowMs);
+    const transitionAt = new Date(serverNowMs + 11_000).toISOString();
+
+    await engine.sync({
+      manifest,
+      playback: initialPlayback,
+      serverNowMs,
+      volume: 0.7,
+      getUnit: async (unitIndex) => unit(unitIndex),
+      gaplessNext: {
+        transition: {
+          trackId: "track_1",
+          queueItemId: "queue_1",
+          playbackAssetId: manifest.assetId,
+          durationMs: manifest.durationMs,
+          transitionAt,
+          sourceSessionId: "user_a",
+          sourcePeerId: "peer_a"
+        },
+        manifest,
+        getUnit: async () => null
+      }
+    });
+
+    const resetResult = await engine.sync({
+      manifest,
+      playback: {
+        ...initialPlayback,
+        mediaEpoch: 2,
+        playbackRevision: 2,
+        startAt: transitionAt,
+        startedAt: transitionAt
+      },
+      serverNowMs: serverNowMs + 11_000,
+      volume: 0.7,
+      getUnit: async (unitIndex) => unit(unitIndex)
+    });
+
+    expect(resetResult.state).toBe("live");
+    const internals = engine as unknown as {
+      pendingTransition: unknown;
+      timelineStarted: boolean;
+    };
+    expect(internals.pendingTransition).toBeNull();
+    expect(internals.timelineStarted).toBe(true);
+    engine.destroy();
+  });
+
+  it("transitions to ended when roomPositionMs >= durationMs and the tail unit cannot be loaded", async () => {
+    const { context } = createContext();
+    vi.spyOn(roomAudioOutput, "getSharedAudioContext").mockReturnValue(context);
+    const engine = new SegmentedOpusEngine();
+    const serverNowMs = Date.now();
+    const roomPlayback = playback(serverNowMs);
+
+    const ended = await engine.sync({
+      manifest,
+      playback: roomPlayback,
+      serverNowMs: serverNowMs + 12_000,
+      volume: 0.7,
+      getUnit: async () => null
+    });
+
+    expect(ended.state).toBe("ended");
+    engine.destroy();
+  });
+
+  it("uses a linear-below-0.98 soft clipper instead of a pumping dynamics compressor", async () => {
+    const { context } = createContext();
+    const shapers: Array<{
+      curve: Float32Array | null;
+      oversample: OverSampleType;
+      connect: ReturnType<typeof vi.fn>;
+      disconnect: ReturnType<typeof vi.fn>;
+    }> = [];
+    const createDynamicsCompressor = vi.fn();
+    Object.assign(context, {
+      createDynamicsCompressor,
+      createWaveShaper: vi.fn(() => {
+        const shaper = {
+          curve: null as Float32Array | null,
+          oversample: "none" as OverSampleType,
+          connect: vi.fn(),
+          disconnect: vi.fn()
+        };
+        shapers.push(shaper);
+        return shaper;
+      })
+    });
+    vi.spyOn(roomAudioOutput, "getSharedAudioContext").mockReturnValue(context);
+    const engine = new SegmentedOpusEngine();
+    const serverNowMs = Date.now();
+
+    await engine.sync({
+      manifest,
+      playback: playback(serverNowMs),
+      serverNowMs,
+      volume: 0.7,
+      getUnit: async (unitIndex) => unit(unitIndex)
+    });
+
+    expect(createDynamicsCompressor).not.toHaveBeenCalled();
+    expect(shapers).toHaveLength(1);
+    const curve = shapers[0]!.curve!;
+    expect(curve).toBeInstanceOf(Float32Array);
+    const mid = (curve.length - 1) / 2;
+    // Below 0.98 stays strictly unity (1:1 linear).
+    const linearSampleIdx = Math.round(mid + mid * 0.5);
+    expect(curve[linearSampleIdx]).toBeCloseTo((linearSampleIdx - mid) / mid, 5);
+    // Full-scale peak is softly limited below 1.0.
+    expect(curve[curve.length - 1]).toBeGreaterThan(0.98);
+    expect(curve[curve.length - 1]).toBeLessThan(1);
     engine.destroy();
   });
 });

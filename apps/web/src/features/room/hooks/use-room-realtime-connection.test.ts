@@ -7,13 +7,13 @@ import {
   buildRoomSubscribePayload,
   createRoomRealtimeEventGate,
   createRoomRealtimeRuntime,
-  isSocketDisconnectGraceActive,
+  isSoloRoomPlaybackOverdue,
   shouldExitRoomOnSnapshotMissing,
   resolvePresenceRepairAction,
   resolveRoomRealtimeSnapshotInputs,
   resolveRoomSnapshotWatchdogAction,
-  shouldResyncSnapshotForPlaybackPatch,
-  shouldSuppressPlaybackWatchdogEscalation
+  shouldResubscribeAfterPresenceOutcome,
+  shouldResyncSnapshotForPlaybackPatch
 } from "./use-room-realtime-connection";
 import { resolveRoomSnapshotWatchdogAction as resolveRoomSnapshotWatchdogActionFromPolicy } from "./room-realtime-policy";
 import { createRoomRealtimeRuntime as createRoomRealtimeRuntimeFromRuntime } from "./room-realtime-runtime";
@@ -86,44 +86,6 @@ describe("room realtime event gate", () => {
     expect(gate.acceptPresenceRevision(10, currentSnapshot, false, 0)).toBe(false);
     expect(gate.acceptPlayback(newerPlayback, currentSnapshot).accepted).toBe(true);
     expect(gate.acceptPlayback(stalePlayback, currentSnapshot).accepted).toBe(false);
-  });
-});
-describe("isSocketDisconnectGraceActive", () => {
-  it("stays active before the grace window expires", () => {
-    expect(isSocketDisconnectGraceActive(12_000, 10_000)).toBe(true);
-  });
-
-  it("stops being active after the grace window expires", () => {
-    expect(isSocketDisconnectGraceActive(12_000, 12_001)).toBe(false);
-    expect(isSocketDisconnectGraceActive(null, 12_001)).toBe(false);
-  });
-});
-describe("shouldSuppressPlaybackWatchdogEscalation", () => {
-  it("suppresses watchdog escalation while the page is backgrounded", () => {
-    expect(
-      shouldSuppressPlaybackWatchdogEscalation({
-        recoverySuppressedReason: "page-hidden",
-        socketDisconnectGraceActive: false
-      })
-    ).toBe(true);
-  });
-
-  it("suppresses watchdog escalation during socket disconnect grace", () => {
-    expect(
-      shouldSuppressPlaybackWatchdogEscalation({
-        recoverySuppressedReason: null,
-        socketDisconnectGraceActive: true
-      })
-    ).toBe(true);
-  });
-
-  it("allows escalation once no suppression signal remains", () => {
-    expect(
-      shouldSuppressPlaybackWatchdogEscalation({
-        recoverySuppressedReason: null,
-        socketDisconnectGraceActive: false
-      })
-    ).toBe(false);
   });
 });
 
@@ -294,14 +256,12 @@ describe("resolveRoomRealtimeSnapshotInputs", () => {
     expect(
       resolveRoomRealtimeSnapshotInputs({
         roomSnapshot: clonedSnapshot,
-        activeSessionId: "user_1",
-        fallbackUploadedTrackIds: []
+        activeSessionId: "user_1"
       })
     ).toEqual(
       resolveRoomRealtimeSnapshotInputs({
         roomSnapshot: snapshot,
-        activeSessionId: "user_1",
-        fallbackUploadedTrackIds: []
+        activeSessionId: "user_1"
       })
     );
   });
@@ -421,5 +381,103 @@ describe("resolveRoomSnapshotWatchdogAction", () => {
         staleAfterMs: 8_000
       }).shouldRequestResync
     ).toBe(false);
+  });
+});
+
+describe("shouldResubscribeAfterPresenceOutcome", () => {
+  it("triggers resubscribe when presence ack fails or times out while connected", () => {
+    expect(
+      shouldResubscribeAfterPresenceOutcome({
+        timedOut: false,
+        ack: { ok: false, reason: "lease-missing" },
+        socketConnected: true,
+        lastResubscribeAtMs: null,
+        nowMs: 10_000,
+        cooldownMs: 5_000
+      })
+    ).toBe(true);
+
+    expect(
+      shouldResubscribeAfterPresenceOutcome({
+        timedOut: true,
+        ack: null,
+        socketConnected: true,
+        lastResubscribeAtMs: null,
+        nowMs: 10_000,
+        cooldownMs: 5_000
+      })
+    ).toBe(true);
+
+    expect(
+      shouldResubscribeAfterPresenceOutcome({
+        timedOut: false,
+        ack: { ok: true },
+        socketConnected: true,
+        lastResubscribeAtMs: null,
+        nowMs: 10_000,
+        cooldownMs: 5_000
+      })
+    ).toBe(false);
+
+    expect(
+      shouldResubscribeAfterPresenceOutcome({
+        timedOut: false,
+        ack: { ok: false, reason: "lease-missing" },
+        socketConnected: true,
+        lastResubscribeAtMs: 7_000,
+        nowMs: 10_000,
+        cooldownMs: 5_000
+      })
+    ).toBe(false);
+
+    expect(
+      shouldResubscribeAfterPresenceOutcome({
+        timedOut: true,
+        ack: null,
+        socketConnected: false,
+        lastResubscribeAtMs: null,
+        nowMs: 10_000,
+        cooldownMs: 5_000
+      })
+    ).toBe(false);
+  });
+});
+
+describe("isSoloRoomPlaybackOverdue", () => {
+  it("returns true only when playing track has exceeded duration plus grace window", () => {
+    const startMs = Date.parse("2026-07-22T00:00:00.000Z");
+    const snapshot = createSnapshot({
+      tracks: [{ id: "track_1", durationMs: 10_000 }] as never,
+      playback: {
+        status: "playing",
+        currentTrackId: "track_1",
+        positionMs: 0,
+        startedAt: "2026-07-22T00:00:00.000Z",
+        startAt: "2026-07-22T00:00:00.000Z"
+      }
+    });
+
+    expect(isSoloRoomPlaybackOverdue({
+      roomSnapshot: snapshot,
+      nowMs: startMs + 9_500
+    })).toBe(false);
+
+    expect(isSoloRoomPlaybackOverdue({
+      roomSnapshot: snapshot,
+      nowMs: startMs + 11_000
+    })).toBe(false);
+
+    expect(isSoloRoomPlaybackOverdue({
+      roomSnapshot: snapshot,
+      nowMs: startMs + 12_000
+    })).toBe(true);
+
+    expect(isSoloRoomPlaybackOverdue({
+      roomSnapshot: {
+        ...snapshot,
+        room: { ...snapshot.room, playback: { ...snapshot.room.playback, status: "paused" } }
+      },
+      nowMs: startMs + 20_000
+    })).toBe(false);
   });
 });

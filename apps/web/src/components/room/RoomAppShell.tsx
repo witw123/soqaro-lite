@@ -1,9 +1,16 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
 import type { AuthSession, RoomSnapshot, TrackMeta } from "@soqaro/shared";
 import type { RoomSocket } from "@/lib/network/ws-client";
-import { isProviderTrack } from "@/features/room/playback/room-audio-path";
+import {
+  isProviderTrack,
+  resolveRoomSourceMemberOffline
+} from "@/features/room/playback/room-audio-path";
+import {
+  useTrackAssetPreparationState,
+  useTrackUnavailableReason
+} from "@/features/room/playback/room-track-asset-preparation";
 import { appSettingsChangeEvent, getAppSettings } from "@/features/settings/settings-store";
 import type { useTrackUploads } from "@/features/upload/use-track-uploads";
 import type { useRoomClipboardActions } from "@/components/room/hooks/use-room-clipboard-actions";
@@ -35,9 +42,8 @@ type RoomAppShellProps = {
   roomSnapshot: RoomSnapshot | null;
   playbackBarrier?: RoomPlaybackBarrierClock | null;
   isRoomAway: boolean;
-  awayRoomId: string | null;
-  onResumeRoom: () => void;
   onAwayRoom: () => void;
+  onRetryRecovery?: () => void;
   socket: RoomSocket | null;
   statusMessage: string;
   uploads: ReturnType<typeof useTrackUploads>;
@@ -64,9 +70,8 @@ export function RoomAppShell({
   roomSnapshot,
   playbackBarrier,
   isRoomAway,
-  awayRoomId,
-  onResumeRoom,
   onAwayRoom,
+  onRetryRecovery,
   socket,
   statusMessage,
   uploads,
@@ -87,11 +92,26 @@ export function RoomAppShell({
     };
   }, []);
 
+  const preparationState = useTrackAssetPreparationState(currentTrack?.id);
+  const unavailableReason = useTrackUnavailableReason(currentTrack?.id);
+  const isSourceMemberOffline = resolveRoomSourceMemberOffline({
+    isCurrentSource: isSourceOwner,
+    roomSnapshot,
+    track: currentTrack
+  });
+  const requiresCachePrompt = isSourceOwner
+    ? preparationState === "failed" || preparationState === "source-missing"
+    : Boolean(unavailableReason) ||
+      (isSourceMemberOffline && settings.playback.preventOfflineAutoLoad);
+
   const isMissingOpsAsset = Boolean(
+    !backgroundOnly &&
     currentTrack &&
     isProviderTrack(currentTrack) &&
     !currentTrack.playbackAsset &&
+    !settings.playback.streamingOnlyPlayback &&
     !settings.playback.fullyCachedPlayback &&
+    requiresCachePrompt &&
     dismissedTrackId !== currentTrack.id
   );
 
@@ -120,7 +140,6 @@ export function RoomAppShell({
         <RoomWorkspaceSection
           activeSession={activeSession}
           authEntryHref={authEntryHref}
-          awayRoomId={awayRoomId}
           canControlPlayback={canControlPlayback}
           canDeleteRoom={canDeleteRoom}
           canReorderQueue={canReorderQueue}
@@ -130,14 +149,12 @@ export function RoomAppShell({
           initialRoomId={initialRoomId}
           isNavigatingRoomExit={pageState.isNavigatingRoomExit}
           isRecoveringRoom={pageState.isRecoveringRoom}
-          isRoomAway={isRoomAway}
-          mediaConnectionState={pageState.mediaConnectionState}
           onAwayRoom={onAwayRoom}
+          onRetryRecovery={onRetryRecovery}
           onDiagnosticsVisibilityChange={pageState.setIsDiagnosticsPanelOpen}
           onFilesSelected={playbackActions.handleFilesSelected}
           onPlayQueueItem={playbackActions.handlePlayQueueItem}
           onPlayTrack={playbackActions.handlePlayTrack}
-          onResumeRoom={onResumeRoom}
           onSeek={handleWorkspaceSeek}
           onTabChange={pageState.setActiveDashboardTab}
           playbackBarrier={playbackBarrier}

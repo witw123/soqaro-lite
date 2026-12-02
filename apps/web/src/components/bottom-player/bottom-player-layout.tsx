@@ -9,6 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { getNextPlaybackMode, type PlaybackMode } from "./playback-mode";
 import { SquareAlbumCover } from "./PlayerArtwork";
 import { getArtworkSourceUrl, withAlpha } from "./artwork-colors";
+import { ThemeAwarePlaybackModeGlyph, ThemeAwareVolumeGlyph } from "@/components/icons/ThemeIcons";
 import {
   updateAppSettings,
   useAppSettings,
@@ -21,6 +22,8 @@ type LayoutProps = {
   isPlaying: boolean;
   canControlPlayback: boolean;
   canSeekPlayback: boolean;
+  canAdjustAudioQuality?: boolean;
+  currentTrackQualityLabel?: string | null;
   playbackTrackId: string | null | undefined;
   title: string;
   artist: string;
@@ -134,39 +137,7 @@ export function VinylBadge({
 }
 
 export function PlaybackModeIcon({ mode }: { mode: PlaybackMode }) {
-  if (mode === "shuffle") {
-    return (
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M4 7h3.5c3.5 0 4.5 10 9 10H20" />
-        <path d="m17 14 3 3-3 3" />
-        <path d="M4 17h3c1.4 0 2.4-1.1 3.1-2.4" />
-        <path d="M14 9.4C14.8 8 15.8 7 17.2 7H20" />
-        <path d="m17 4 3 3-3 3" />
-      </svg>
-    );
-  }
-
-  if (mode === "single") {
-    return (
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M17 2l4 4-4 4" />
-        <path d="M3 11V9a3 3 0 0 1 3-3h15" />
-        <path d="m7 22-4-4 4-4" />
-        <path d="M21 13v2a3 3 0 0 1-3 3H3" />
-        <path d="M12 10v4" />
-        <path d="M10.5 10h1.5a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1h-1.5" />
-      </svg>
-    );
-  }
-
-  return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M4 7h12" />
-      <path d="m13 4 3 3-3 3" />
-      <path d="M20 17H8" />
-      <path d="m11 14-3 3 3 3" />
-    </svg>
-  );
+  return <ThemeAwarePlaybackModeGlyph mode={mode} />;
 }
 
 const playbackModeLabels: Record<PlaybackMode, string> = {
@@ -258,23 +229,7 @@ export function LyricsToggleButton({
 }
 
 function VolumeIcon({ volume }: { volume: number }) {
-  if (volume <= 0.01) {
-    return (
-      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M11 5 6 9H3v6h3l5 4V5Z" />
-        <path d="m19 9-5 6" />
-        <path d="m14 9 5 6" />
-      </svg>
-    );
-  }
-
-  return (
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M11 5 6 9H3v6h3l5 4V5Z" />
-      <path d="M15.5 8.5a5 5 0 0 1 0 7" />
-      <path d="M18.5 5.5a9 9 0 0 1 0 13" />
-    </svg>
-  );
+  return <ThemeAwareVolumeGlyph muted={volume <= 0.01} />;
 }
 
 function VolumeControl({
@@ -634,6 +589,8 @@ const AUDIO_QUALITY_OPTIONS: Array<{
 
 export function QualityBadge({
   quality,
+  canAdjust = true,
+  fallbackLabel = null,
   variant = "default",
   popoverPlacement = "right",
   className = "",
@@ -641,6 +598,8 @@ export function QualityBadge({
   accentSoft = "rgba(0, 148, 255, 0.16)"
 }: {
   quality?: string | null;
+  canAdjust?: boolean;
+  fallbackLabel?: string | null;
   variant?: "default" | "capsule";
   popoverPlacement?: "right" | "center";
   className?: string;
@@ -657,6 +616,7 @@ export function QualityBadge({
     AUDIO_QUALITY_OPTIONS.find((opt) => opt.value === "exhigh")!;
 
   const handleSelect = (val: AudioQualityPreference) => {
+    if (!canAdjust) return;
     updateAppSettings({
       playback: {
         preferredAudioQuality: val
@@ -666,22 +626,41 @@ export function QualityBadge({
   };
 
   const isCapsule = variant === "capsule";
+  const displayLabel = canAdjust ? currentOption.badge : (fallbackLabel ?? "不可调");
+  const triggerTitle = canAdjust ? "点击切换网易云 / QQ 音乐首选音质" : "仅网易云音乐与 QQ 音乐支持调整音质";
 
   return (
-    <Popover open={isOpen} onOpenChange={setIsOpen}>
+    <Popover
+      open={canAdjust && isOpen}
+      onOpenChange={(nextOpen) => {
+        if (!canAdjust) {
+          setIsOpen(false);
+          return;
+        }
+        setIsOpen(nextOpen);
+      }}
+    >
       <PopoverTrigger asChild>
         <button
           type="button"
-          aria-label={`音频音质设置：当前${currentOption.label}`}
-          aria-expanded={isOpen}
-          title="点击切换首选音质"
+          disabled={!canAdjust}
+          aria-disabled={!canAdjust}
+          aria-label={canAdjust ? `音频音质设置：当前${currentOption.label}` : `当前歌曲音质：${displayLabel}（仅网易云和 QQ 音乐可调整）`}
+          aria-expanded={canAdjust ? isOpen : false}
+          title={triggerTitle}
           className={
             isCapsule
-              ? `inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-white/[0.12] px-2.5 text-xs font-medium leading-none text-white/80 active:scale-95 transition-all select-none hover:bg-white/[0.18] hover:text-white cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40 ${className}`
-              : `inline-flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-xs font-medium leading-none text-foreground-muted select-none transition-colors cursor-pointer hover:text-[var(--hover-color)] hover:bg-[var(--hover-bg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-95 ${className}`
+              ? `inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-white/[0.12] px-2.5 text-xs font-medium leading-none text-white/80 transition-all select-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/40 ${
+                  canAdjust ? "active:scale-95 hover:bg-white/[0.18] hover:text-white cursor-pointer" : "opacity-50 cursor-not-allowed"
+                } ${className}`
+              : `inline-flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-xs font-medium leading-none text-foreground-muted select-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                  canAdjust
+                    ? "cursor-pointer hover:text-[var(--hover-color)] hover:bg-[var(--hover-bg)] active:scale-95"
+                    : "opacity-45 cursor-not-allowed"
+                } ${className}`
           }
           style={
-            isCapsule
+            isCapsule || !canAdjust
               ? undefined
               : ({
                   "--hover-color": accentColor,
@@ -695,21 +674,23 @@ export function QualityBadge({
                 } as CSSProperties)
           }
         >
-          <span className="leading-none">{currentOption.badge}</span>
-          <svg
-            width={10}
-            height={10}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className={`opacity-60 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}`}
-            aria-hidden="true"
-          >
-            <path d="m6 9 6 6 6-6" />
-          </svg>
+          <span className="leading-none">{displayLabel}</span>
+          {canAdjust ? (
+            <svg
+              width={10}
+              height={10}
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={`opacity-60 transition-transform duration-150 ${isOpen ? "rotate-180" : ""}`}
+              aria-hidden="true"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          ) : null}
         </button>
       </PopoverTrigger>
 
@@ -717,10 +698,11 @@ export function QualityBadge({
         side="top"
         align={popoverPlacement === "center" ? "center" : "end"}
         sideOffset={8}
-        className="light-popover-surface w-48 rounded-xl border border-surface-border bg-background-secondary p-1.5 shadow-lg"
+        className="light-popover-surface w-52 rounded-xl border border-surface-border bg-background-secondary p-1.5 shadow-lg"
       >
-        <div className="px-2 py-1 text-xs font-medium text-foreground-muted">
-          音质偏好
+        <div className="flex items-center justify-between px-2 py-1 text-xs text-foreground-muted">
+          <span className="font-medium">音质偏好</span>
+          <span className="text-foreground-muted/75">网易云 / QQ</span>
         </div>
         <div className="space-y-0.5">
           {AUDIO_QUALITY_OPTIONS.map((opt) => {
@@ -777,6 +759,8 @@ export function DesktopBottomPlayerLayout({
   isPlaying,
   canControlPlayback,
   canSeekPlayback,
+  canAdjustAudioQuality = true,
+  currentTrackQualityLabel = null,
   playbackTrackId,
   title,
   artist,
@@ -866,7 +850,7 @@ export function DesktopBottomPlayerLayout({
 
         <div className="min-w-0 max-w-[140px] lg:max-w-[190px]">
           <h3
-            className="truncate text-sm font-medium text-foreground hover:text-white transition-colors cursor-pointer"
+            className="truncate text-sm font-medium text-foreground hover:text-accent transition-colors cursor-pointer"
             onClick={onToggleImmersive}
             title={title}
           >
@@ -992,6 +976,8 @@ export function DesktopBottomPlayerLayout({
           </span>
         ) : null}
         <QualityBadge
+          canAdjust={canAdjustAudioQuality}
+          fallbackLabel={currentTrackQualityLabel}
           accentColor={artworkAccent}
           accentSoft={artworkAccentSoft}
         />

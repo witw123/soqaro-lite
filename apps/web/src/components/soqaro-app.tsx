@@ -28,12 +28,11 @@ import {
   clearAwayRoomId,
   readAwayRoomId,
   readAwayRoomResumeId,
-  requestAwayRoomResume,
   shouldCommitAwayRoomResume,
   storeAwayRoomId
 } from "@/lib/domain/away-room";
-import { buildRoomHref } from "@/lib/domain/room-url";
-import { consumeRoomSnapshotHandoff } from "@/lib/domain/room-snapshot-handoff";
+import { peekRoomSnapshotHandoff } from "@/lib/domain/room-snapshot-handoff";
+import { runRoomViewTransition } from "@/components/room-home/room-view-transition";
 
 const lastRoomStorageKey = "soqaro-last-room";
 const peerStorageKey = "soqaro-peer-id";
@@ -56,21 +55,22 @@ export function SoqaroApp({
 
   const [roomState, dispatchRoomStateEvent] = useReducer(
     roomStateReducer,
-    undefined,
-    () => {
-      if (initialRoomId) {
-        const handoff = consumeRoomSnapshotHandoff(initialRoomId);
-        if (handoff) {
-          return {
-            ...initialRoomStateStore,
-            snapshot: handoff
-          };
-        }
-      }
-      return initialRoomStateStore;
+    initialRoomId,
+    (roomId) => {
+      if (!roomId) return initialRoomStateStore;
+      const handoff = peekRoomSnapshotHandoff(roomId);
+      if (!handoff) return initialRoomStateStore;
+      return roomStateReducer(initialRoomStateStore, {
+        type: "bootstrap-handoff",
+        snapshot: handoff
+      });
     }
   );
-  const roomSnapshot = roomState.snapshot;
+  const handoffSnapshot =
+    initialRoomId && roomState.snapshot?.room.id !== initialRoomId
+      ? peekRoomSnapshotHandoff(initialRoomId)
+      : null;
+  const roomSnapshot = handoffSnapshot ?? roomState.snapshot;
   const [peerId, setPeerId] = useState("");
   const [awayRoomId, setAwayRoomId] = useState<string | null>(null);
   const pendingRoomResumeRef = useRef<string | null>(null);
@@ -80,30 +80,33 @@ export function SoqaroApp({
   });
 
   useEffect(() => {
-    const syncAwayRoom = () => {
-      if (!initialRoomId) {
-        setAwayRoomId(null);
-        return;
-      }
+    if (!initialRoomId) {
+      setAwayRoomId(null);
+      return;
+    }
 
-      const storedAwayRoomId = readAwayRoomId();
-      if (storedAwayRoomId === initialRoomId) {
-        setAwayRoomId(storedAwayRoomId);
-        return;
-      }
-
+    const storedAwayRoomId = readAwayRoomId();
+    if (storedAwayRoomId === initialRoomId) {
+      setAwayRoomId(storedAwayRoomId);
+    } else {
       setAwayRoomId(null);
       if (storedAwayRoomId) {
         clearAwayRoomId();
       }
+    }
+
+    const syncAwayRoomClear = () => {
+      const latestAwayRoomId = readAwayRoomId();
+      if (!latestAwayRoomId || latestAwayRoomId !== initialRoomId) {
+        setAwayRoomId(null);
+      }
     };
 
-    syncAwayRoom();
-    window.addEventListener(awayRoomChangeEvent, syncAwayRoom);
-    window.addEventListener("storage", syncAwayRoom);
+    window.addEventListener(awayRoomChangeEvent, syncAwayRoomClear);
+    window.addEventListener("storage", syncAwayRoomClear);
     return () => {
-      window.removeEventListener(awayRoomChangeEvent, syncAwayRoom);
-      window.removeEventListener("storage", syncAwayRoom);
+      window.removeEventListener(awayRoomChangeEvent, syncAwayRoomClear);
+      window.removeEventListener("storage", syncAwayRoomClear);
     };
   }, [initialRoomId]);
 
@@ -116,23 +119,15 @@ export function SoqaroApp({
       return;
     }
 
-    storeAwayRoomId(targetRoomId);
-    setAwayRoomId(targetRoomId);
-    setStatusMessage("");
-  }
-
-  function handleResumeRoom() {
-    const targetRoomId = roomSnapshot?.room.id ?? initialRoomId;
-    if (backgroundOnly && targetRoomId) {
-      pendingRoomResumeRef.current = targetRoomId;
-      requestAwayRoomResume(targetRoomId);
-      router.push(buildRoomHref(targetRoomId) as Route);
-      return;
-    }
-
-    clearAwayRoomId();
-    setAwayRoomId(null);
-    setStatusMessage("已返回房间。");
+    runRoomViewTransition(
+      "room-exit",
+      () => {
+        storeAwayRoomId(targetRoomId);
+        setStatusMessage("");
+        router.push("/app" as Route);
+      },
+      { roomId: targetRoomId }
+    );
   }
 
   const {
@@ -163,6 +158,11 @@ export function SoqaroApp({
     setAwayRoomId(null);
     setStatusMessage("已返回房间。");
   }, [backgroundOnly, initialRoomId, setStatusMessage]);
+
+  useEffect(() => {
+    if (!workspaceOnly || backgroundOnly) return;
+    router.prefetch(appEntries.workspaceEntryHref as Route);
+  }, [appEntries.workspaceEntryHref, backgroundOnly, router, workspaceOnly]);
 
   const currentRoomPermissions = getCurrentRoomMemberPermissions(
     roomSnapshot,
@@ -267,15 +267,11 @@ export function SoqaroApp({
     resetPeerDiagnostics,
     roomSnapshot,
     setAvailableRooms: pageState.setAvailableRooms,
-    setBufferHealth: pageState.setBufferHealth,
     setIsNavigatingRoomExit: pageState.setIsNavigatingRoomExit,
     setMediaConnectedPeers: pageState.setMediaConnectedPeers,
-    setMediaConnectionState: pageState.setMediaConnectionState,
     setPeerId,
-    setPlaybackStartRequest: pageState.setPlaybackStartRequest,
     setPlayerResetEpoch: pageState.setPlayerResetEpoch,
     setPlaylists: pageState.setPlaylists,
-    setRoomRecoveryState: pageState.setRoomRecoveryState,
     setStatusMessage,
     setSuppressRoomRecovery: pageState.setSuppressRoomRecovery,
   });
@@ -297,10 +293,8 @@ export function SoqaroApp({
     currentRoomRef: appRefs.currentRoomRef,
     peerId,
     setPeerId,
-    connectedPeers: pageState.connectedPeers,
     setConnectedPeers: pageState.setConnectedPeers,
     setMediaConnectedPeers: pageState.setMediaConnectedPeers,
-    setPlaybackReadiness: pageState.setPlaybackReadiness,
     suppressRoomRecovery: pageState.suppressRoomRecovery,
     setSuppressRoomRecovery: pageState.setSuppressRoomRecovery,
     setIsRecoveringRoom: pageState.setIsRecoveringRoom,
@@ -312,21 +306,13 @@ export function SoqaroApp({
     setIceConfigResolved: pageState.setIceConfigResolved,
     isPageVisible: pageState.isPageVisible,
     setIsPageVisible: pageState.setIsPageVisible,
-    schedulerMode: pageState.schedulerMode,
-    setSchedulerMode: pageState.setSchedulerMode,
-    bufferHealth: pageState.bufferHealth,
-    audioUnlocked: pageState.audioUnlocked,
-    roomRecoveryState: pageState.roomRecoveryState,
-    setRoomRecoveryState: pageState.setRoomRecoveryState,
     recordPeerDiagnostic,
-    deleteUploadedTrackArtifacts: uploads.deleteUploadedTrackArtifacts,
     deleteRoomTrackArtifacts: uploads.deleteRoomTrackArtifacts,
     socketRef: appRefs.socketRef,
     localAudibleRef,
     resetPlayerSurface: roomActions.resetPlayerSurface,
     setStatusMessage,
     statusMessage,
-    refreshAvailableRooms: roomActions.refreshAvailableRooms,
     refreshPlaylists: roomActions.refreshPlaylists
   });
   const segmentedPlayback = useRoomSegmentedPlaybackRuntime({
@@ -341,13 +327,9 @@ export function SoqaroApp({
     restartMediaPeer: roomRuntime.restartMediaPeer,
     subscribeRemoteAudioTrack: roomRuntime.subscribeRemoteAudioTrack,
     onPlaybackEnded: roomActions.nextTrack,
-    setMediaConnectionState: pageState.setMediaConnectionState,
-    setSourceStartState: pageState.setSourceStartState,
-    setLastSourceStartError: pageState.setLastSourceStartError,
     setStatusMessage,
     recordPeerDiagnostic,
     audibleRef: localAudibleRef,
-    playbackReadiness: pageState.playbackReadiness,
     publishPlaybackReadiness,
     activeSessionId: activeSession?.userId ?? null
   });
@@ -362,9 +344,6 @@ export function SoqaroApp({
     audioRef: appRefs.audioRef,
     roomSnapshot,
     currentPlaybackTrackId: pageDerived.currentPlaybackTrackId,
-    playbackMediaEpoch: pageDerived.playbackMediaEpoch,
-    playbackQueueVersion: pageDerived.playbackQueueVersion,
-    playbackRevision: pageDerived.playbackRevision,
     playbackStatus: pageDerived.playbackStatus,
     isCurrentSourceOwner: pageDerived.isCurrentSourceOwner,
     audioUnlocked: pageState.audioUnlocked,
@@ -377,8 +356,6 @@ export function SoqaroApp({
     recordPeerDiagnostic,
     setAudioBlockedOverlay: pageState.setAudioBlockedOverlay,
     setAudioUnlocked: pageState.setAudioUnlocked,
-    setLastSourceStartError: pageState.setLastSourceStartError,
-    setPlaybackStartRequest: pageState.setPlaybackStartRequest,
     setStatusMessage
   });
   useRoomPlaybackEffects({
@@ -431,9 +408,8 @@ export function SoqaroApp({
       playbackBarrier={segmentedPlayback.playbackBarrier}
       socket={appRefs.socketRef.current}
       isRoomAway={isRoomAway}
-      awayRoomId={isRoomAway ? currentRoomId : null}
-      onResumeRoom={handleResumeRoom}
       onAwayRoom={handleAwayRoom}
+      onRetryRecovery={roomRuntime.retryRoomRecovery}
       statusMessage={statusMessage}
       uploads={uploads}
       workspaceEntryHref={appEntries.workspaceEntryHref}

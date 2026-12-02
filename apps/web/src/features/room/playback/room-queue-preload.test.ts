@@ -1,6 +1,10 @@
-﻿import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { RoomSnapshot, TrackMeta } from "@soqaro/shared";
-import { getRoomQueuePreloadTracks, RoomAudioPreloader } from "./room-queue-preload";
+import {
+  getRoomQueuePreloadTracks,
+  getRoomUpcomingPreparationTracks,
+  RoomAudioPreloader
+} from "./room-queue-preload";
 
 const tracks = ["a", "b", "c", "d"].map((id) => ({ id, fileHash: id } as TrackMeta));
 function snapshot(mode = "sequence", nextQueueItemId: string | null = null) {
@@ -33,6 +37,13 @@ describe("room queue preload", () => {
     room.room.playback.currentQueueItemId = "qd";
     expect(getRoomQueuePreloadTracks(room).map((track) => track.id)).toEqual(["a", "b"]);
   });
+  it("returns all upcoming preparation candidates and falls back to queue in exhausted shuffle bags", () => {
+    const room = snapshot("shuffle");
+    room.room.playback.shuffleBagTrackIds = [];
+    expect(getRoomUpcomingPreparationTracks(room).map((track) => track.id)).toEqual(["b", "c", "d"]);
+    expect(getRoomUpcomingPreparationTracks(snapshot("sequence")).map((track) => track.id))
+      .toEqual(["b", "c", "d"]);
+  });
   it("reuses the pending preload on track switch and releases removed entries", async () => {
     let finish!: (file: Blob) => void;
     const read = vi.fn(() => new Promise<Blob>((resolve) => { finish = resolve; }));
@@ -55,5 +66,16 @@ describe("room queue preload", () => {
     await preloader.get(tracks[1]!);
     preloader.update([tracks[1]!]);
     expect(read).toHaveBeenCalledTimes(1);
+  });
+  it("re-reads previously missing files after clear()", async () => {
+    const cachedBlob = new Blob(["cached-audio"]);
+    const read = vi.fn<() => Promise<Blob | null>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(cachedBlob);
+    const preloader = new RoomAudioPreloader(read);
+    await expect(preloader.get(tracks[1]!)).resolves.toBeNull();
+    preloader.clear();
+    await expect(preloader.get(tracks[1]!)).resolves.toBe(cachedBlob);
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });

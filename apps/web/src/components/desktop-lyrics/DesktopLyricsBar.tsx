@@ -15,7 +15,7 @@ import {
   getRoomLyricWordProgress,
   parseRoomLyrics
 } from "@/features/playback/lyrics";
-import { getArtworkSourceUrl } from "@/components/bottom-player/artwork-colors";
+import { toCssUrlValue } from "@/lib/domain/url-safety";
 import { formatDuration } from "@/lib/domain/soqaro-ui";
 import { appSettingsChangeEvent, getAppSettings } from "@/features/settings/settings-store";
 
@@ -332,7 +332,7 @@ export function DesktopLyricsBar({
             isPlaying ? "scale-100" : "scale-95 opacity-80"
           }`}
           style={{
-            backgroundImage: artworkUrl ? `url("${getArtworkSourceUrl(artworkUrl)}")` : undefined
+            backgroundImage: toCssUrlValue(artworkUrl)
           }}
           title={artist ? `${title} - ${artist}` : title}
         >
@@ -413,7 +413,7 @@ export function DesktopLyricsBar({
               const fillPercent = `${(progress * 100).toFixed(1)}%`;
               return (
                 <span
-                  className="inline-block whitespace-pre text-transparent font-bold will-change-[background-image]"
+                  className="inline-block whitespace-pre text-transparent font-bold"
                   key={`${displayLineKey}:${wordIndex}`}
                   style={{
                     backgroundImage: `linear-gradient(to right, rgb(255 255 255) 0%, rgb(255 255 255) ${fillPercent}, rgb(255 255 255 / 0.3) ${fillPercent}, rgb(255 255 255 / 0.3) 100%)`,

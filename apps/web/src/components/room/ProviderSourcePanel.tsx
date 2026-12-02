@@ -17,14 +17,7 @@ import {
 } from "@/lib/network/soqaro-api";
 import { Button } from "@/components/ui/button";
 import { SearchBar } from "@/components/ui/search-bar";
-
-const qualityLabels = {
-  standard: "标准",
-  high: "高品",
-  exhigh: "极高",
-  lossless: "无损",
-  hires: "Hi-Res"
-} as const;
+import { TrackQualityTag } from "@/components/ui/TrackQualityTag";
 
 const accessLabels = {
   free: "免费",
@@ -55,7 +48,6 @@ type ProviderSourceAdapter<TrackT extends ProviderTrackCandidate, AccountT exten
     startQrLogin: () => Promise<{ attemptId: string; qrimg: string; expiresAt: string }>;
     searchTracks: (query: string) => Promise<{ items: TrackT[] }>;
     disconnect: () => Promise<unknown>;
-    saveAccount?: (account: { cookie?: string; nickname?: string }) => Promise<unknown>;
   };
 };
 
@@ -85,8 +77,7 @@ const neteaseAdapter: ProviderSourceAdapter<NeteaseTrackCandidate, NeteaseAccoun
     getQrStatus: (attemptId) => soqaroApi.getNeteaseQrStatus(attemptId),
     startQrLogin: () => soqaroApi.startNeteaseQrLogin(),
     searchTracks: (query) => soqaroApi.searchNeteaseTracks(query),
-    disconnect: () => soqaroApi.disconnectNeteaseAccount(),
-    saveAccount: (account) => soqaroApi.saveNeteaseAccount(account)
+    disconnect: () => soqaroApi.disconnectNeteaseAccount()
   }
 };
 
@@ -118,8 +109,7 @@ const qqmusicAdapter: ProviderSourceAdapter<QqMusicTrackCandidate, QqMusicAccoun
     getQrStatus: (attemptId) => soqaroApi.getQqMusicQrStatus(attemptId),
     startQrLogin: () => soqaroApi.startQqMusicQrLogin(),
     searchTracks: (query) => soqaroApi.searchQqMusicTracks(query),
-    disconnect: () => soqaroApi.disconnectQqMusicAccount(),
-    saveAccount: (account) => soqaroApi.saveQqMusicAccount(account)
+    disconnect: () => soqaroApi.disconnectQqMusicAccount()
   }
 };
 
@@ -150,9 +140,6 @@ function ProviderSourcePanelBase<TrackT extends ProviderTrackCandidate, AccountT
   const [results, setResults] = useState<TrackT[]>([]);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [showManualInput, setShowManualInput] = useState(false);
-  const [manualCookie, setManualCookie] = useState("");
-  const [isSavingManual, setIsSavingManual] = useState(false);
 
   useEffect(() => {
     if (!activeSession) {
@@ -309,63 +296,16 @@ function ProviderSourcePanelBase<TrackT extends ProviderTrackCandidate, AccountT
             解除绑定
           </Button>
         ) : (
-          <div className="flex items-center gap-1.5">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={pendingAction !== null}
-              onClick={() => setShowManualInput((v) => !v)}
-              type="button"
-            >
-              {showManualInput ? "取消填写" : "填写凭据"}
-            </Button>
-            <Button
-              size="sm"
-              disabled={pendingAction !== null}
-              onClick={() => void startQrLogin()}
-              type="button"
-            >
-              {pendingAction === "qr" ? "生成中…" : "扫码绑定"}
-            </Button>
-          </div>
+          <Button
+            size="sm"
+            disabled={pendingAction !== null}
+            onClick={() => void startQrLogin()}
+            type="button"
+          >
+            {pendingAction === "qr" ? "生成中…" : "扫码绑定"}
+          </Button>
         )}
       </div>
-
-      {showManualInput && !displayedAccount?.connected ? (
-        <div className="flex flex-col gap-2 pt-2 border-t border-surface-border text-xs">
-          <input
-            type="text"
-            className="w-full h-8 px-2.5 rounded-lg border border-surface-border bg-background text-foreground text-xs focus:outline-hidden focus:ring-1 focus:ring-accent"
-            placeholder="粘贴 Cookie 文本 (或 MUSIC_U)"
-            value={manualCookie}
-            onChange={(e) => setManualCookie(e.target.value)}
-          />
-          <div className="flex items-center gap-2 justify-end">
-            <Button variant="ghost" size="sm" onClick={() => setShowManualInput(false)} type="button">
-              取消
-            </Button>
-            <Button
-              size="sm"
-              disabled={!manualCookie.trim() || isSavingManual}
-              onClick={async () => {
-                if (!adapter.api.saveAccount) return;
-                setIsSavingManual(true);
-                try {
-                  const saved = await adapter.api.saveAccount({ cookie: manualCookie.trim() });
-                  setAccount(saved as AccountT);
-                  setShowManualInput(false);
-                  setManualCookie("");
-                } finally {
-                  setIsSavingManual(false);
-                }
-              }}
-              type="button"
-            >
-              {isSavingManual ? "保存中" : "确认绑定"}
-            </Button>
-          </div>
-        </div>
-      ) : null}
 
       {qrSession ? (
         <div className="flex flex-col items-center gap-3 border-t border-surface-border pt-4 sm:flex-row sm:items-start">
@@ -422,7 +362,6 @@ function ProviderSourcePanelBase<TrackT extends ProviderTrackCandidate, AccountT
               {results.map((track) => {
                 const isImporting = pendingAction === `import:${track.providerTrackId}`;
                 const accessLabel = track.access === "unknown" ? null : accessLabels[track.access];
-                const qualityLabel = track.quality ? qualityLabels[track.quality] : "标准";
                 return (
                   <article
                     className="flex min-h-[76px] min-w-0 flex-col gap-3 bg-background/40 px-3 py-3 transition-colors hover:bg-surface-hover/60 sm:flex-row sm:items-center sm:justify-between"
@@ -438,7 +377,7 @@ function ProviderSourcePanelBase<TrackT extends ProviderTrackCandidate, AccountT
                       </p>
                       <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs font-medium text-foreground-muted">
                         {accessLabel ? <span className="rounded bg-accent/10 px-1.5 py-0.5 text-accent">{accessLabel}</span> : null}
-                        <span className="rounded bg-white/[0.06] px-1.5 py-0.5">{qualityLabel}</span>
+                        <TrackQualityTag track={track} />
                       </p>
                     </div>
                     {onImportTrack ? (
@@ -497,82 +436,4 @@ export function NeteaseSourcePanel(props: ProviderSourcePanelProps<NeteaseTrackC
 /** QQ 音乐面板:类型安全的薄包装,行为全部在 ProviderSourcePanelBase。 */
 export function QqMusicSourcePanel(props: ProviderSourcePanelProps<QqMusicTrackCandidate>) {
   return <ProviderSourcePanelBase adapter={qqmusicAdapter} {...props} />;
-}
-
-/** 哔哩哔哩面板:用于配置 SESSDATA 凭据以解析高清音频及导入个人收藏。 */
-export function BilibiliSourcePanel({ activeSession }: { activeSession: AuthSession | null }) {
-  const [account, setAccount] = useState<{ connected: boolean; uname: string | null; uid: string | null }>({
-    connected: false,
-    uname: null,
-    uid: null
-  });
-  const [showInput, setShowInput] = useState(false);
-  const [sessdata, setSessdata] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  useEffect(() => {
-    void soqaroApi.getBilibiliAccount().then(setAccount);
-  }, []);
-
-  const handleSave = async () => {
-    if (!sessdata.trim()) return;
-    setIsSubmitting(true);
-    try {
-      const saved = await soqaroApi.saveBilibiliAccount({ sessdata: sessdata.trim() });
-      setAccount(saved);
-      setShowInput(false);
-      setSessdata("");
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleDisconnect = async () => {
-    await soqaroApi.disconnectBilibiliAccount();
-    setAccount({ connected: false, uname: null, uid: null });
-  };
-
-  if (!activeSession) return null;
-
-  return (
-    <section className="flex w-full min-w-0 flex-col gap-4 rounded-xl border border-surface-border bg-surface/40 p-3 sm:p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-foreground">哔哩哔哩</h2>
-          <p className="mt-1 text-xs text-foreground-muted">
-            {account.connected ? `已绑定 ${account.uname ?? "哔哩哔哩账号"}` : "未绑定哔哩哔哩凭据"}
-          </p>
-        </div>
-        {account.connected ? (
-          <Button variant="ghost" size="sm" onClick={() => void handleDisconnect()} type="button">
-            解除绑定
-          </Button>
-        ) : (
-          <Button size="sm" onClick={() => setShowInput((v) => !v)} type="button">
-            {showInput ? "取消填写" : "填写凭据"}
-          </Button>
-        )}
-      </div>
-
-      {showInput && !account.connected ? (
-        <div className="flex flex-col gap-2 pt-2 border-t border-surface-border text-xs">
-          <input
-            type="text"
-            className="w-full h-8 px-2.5 rounded-lg border border-surface-border bg-background text-foreground text-xs focus:outline-hidden focus:ring-1 focus:ring-accent"
-            placeholder="粘贴 SESSDATA 或完整 Cookie"
-            value={sessdata}
-            onChange={(e) => setSessdata(e.target.value)}
-          />
-          <div className="flex items-center gap-2 justify-end">
-            <Button variant="ghost" size="sm" onClick={() => setShowInput(false)} type="button">
-              取消
-            </Button>
-            <Button size="sm" disabled={!sessdata.trim() || isSubmitting} onClick={() => void handleSave()} type="button">
-              {isSubmitting ? "保存中" : "确认绑定"}
-            </Button>
-          </div>
-        </div>
-      ) : null}
-    </section>
-  );
 }

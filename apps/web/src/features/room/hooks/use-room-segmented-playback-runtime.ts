@@ -1,9 +1,9 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
 import type {
+  PlaybackSnapshot,
   RoomPlaybackReadinessInputPayload,
-  RoomPlaybackReadinessPayload,
   RoomSnapshot,
   TrackMeta
 } from "@soqaro/shared";
@@ -18,8 +18,14 @@ import { roomMediaPlaybackStore } from "@/features/room/playback/room-media-play
 import { createPlaybackMediaSession } from "@/features/playback/playback-media-session";
 import { roomAudioOutput } from "@/features/playback/room-audio-output";
 import { getRoomPlaybackClockNowMs } from "@/features/playback/room-playback-clock";
-import { getRoomLocalAudioFile } from "@/features/library/local-audio-storage";
-import { resolveRoomPlaybackStrategy } from "@/features/room/playback/room-playback-strategy";
+import {
+  evictRoomLocalAudioCache,
+  getRoomLocalAudioFile
+} from "@/features/library/local-audio-storage";
+import { cacheLibraryChangedEventName } from "@/features/library/cache-library";
+import { storageRootChangedEvent } from "@/features/library/storage-root-events";
+import { ensureOfflineProviderPlaybackAsset } from "@/features/playback/offline-source-fallback";
+import { providerPlaybackCacheChangedEvent } from "@/features/playback/provider-track-cache";
 import { resolveProviderTrackSource } from "@/features/library/provider-track-identity";
 import { getRoomQueuePreloadTracks, RoomAudioPreloader } from "@/features/room/playback/room-queue-preload";
 import { resolveCurrentRoomPlaybackAsset } from "@/features/playback/room-playback-asset";
@@ -44,25 +50,35 @@ import {
 } from "@/features/room/playback/receiver-audio-health";
 import {
   alignLocalAudioToRoom,
+  canClientAdvanceAtTrackEnd,
   isAudioPlaybackBlockedError,
   hasCurrentLocalAudio,
-  isProviderTrack,
+  isNativeLocalAudioAtNaturalEnd,
   isRecoverableLocalAudioError,
+  isTruncatedNativeLocalAudio,
   localAudioSeekToleranceSeconds,
+  playbackEndedRetryCooldownMs,
   resolveCacheReadinessReport,
   resolveLocalAudioTimelineKey,
   resolveLocalAudioTrackKey,
+  resolvePlaybackEndedTimelineKey,
   resolveRemoteAudioTimelineKey,
   resolveRoomAudioPath,
   resolveRoomAudioPositionMs,
+  resolveRoomProviderCachePlan,
+  resolveVisibleMediaPlayback,
+  shouldAcceptNativeLocalAudioEnded,
+  shouldAttemptPlaybackEndedAdvance,
   shouldDisableSourcePlayback,
   shouldSkipUnavailableStreamingTrack,
   shouldWaitForLocalAudioContext,
   waitForLocalAudioMetadata,
   type LocalAudioObjectUrl,
   type LocalAudioResolution,
-  type LocalAudioResolutionStatus
+  type LocalAudioResolutionStatus,
+  type PlaybackEndedAdvanceState
 } from "@/features/room/playback/room-audio-path";
+import { hasPlaybackTimelineAdvanced } from "@/features/room/hooks/room-actions-helpers";
 import { resolveCurrentSourcePeerId } from "@/features/room/hooks/use-room-page-derived";
 
 const mediaPlaybackCommitIntervalMs = 500;
@@ -95,25 +111,16 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     track: MediaStreamTrack;
   }) => void) => () => void;
   restartMediaPeer: (peerId: string, options?: { forceRecreate?: boolean }) => Promise<unknown>;
-  onPlaybackEnded: () => void | Promise<void>;
-  setMediaConnectionState: Dispatch<SetStateAction<"idle" | "connecting" | "live" | "buffering" | "reconnecting" | "failed">>;
-  setSourceStartState: Dispatch<SetStateAction<"idle" | "awaiting-unlock" | "starting" | "live" | "failed">>;
-  setLastSourceStartError: Dispatch<SetStateAction<string | null>>;
+  onPlaybackEnded: (options?: { expectedPlayback?: PlaybackSnapshot }) => unknown;
   setStatusMessage: (message: string) => void;
   recordPeerDiagnostic: PeerDiagnosticRecorder;
   audibleRef: MutableRefObject<boolean | null>;
-  playbackReadiness: RoomPlaybackReadinessPayload[];
   publishPlaybackReadiness: (payload: RoomPlaybackReadinessInputPayload) => void;
   activeSessionId: string | null;
 }) {
-  const playbackStrategy = resolveRoomPlaybackStrategy(input.roomSnapshot?.room.roomType);
   const setStatusMessage = input.setStatusMessage;
   const onPlaybackEnded = input.onPlaybackEnded;
-  const localPeerId = input.peerId;
   const roomSnapshot = input.roomSnapshot;
-  const setLastSourceStartError = input.setLastSourceStartError;
-  const setMediaConnectionState = input.setMediaConnectionState;
-  const setSourceStartState = input.setSourceStartState;
   const setAudioUnlocked = input.setAudioUnlocked;
   const subscribeRemoteAudioTrack = input.subscribeRemoteAudioTrack;
   const [playbackPreferences, setPlaybackPreferences] = useState(
@@ -137,6 +144,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     fullyCachedPlayback,
     loudnessNormalization
   } = playbackPreferences;
+  const [cacheRevision, setCacheRevision] = useState(0);
   const [localAudioPreloader] = useState(() => new RoomAudioPreloader((track) => {
     const source = resolveProviderTrackSource(track);
     return getRoomLocalAudioFile({
@@ -150,6 +158,26 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     });
   }));
   useEffect(() => {
+    const handleCacheInvalidate = () => {
+      localAudioPreloader.clear();
+      setCacheRevision((rev) => rev + 1);
+    };
+    const handleStorageRootChange = () => {
+      failedLocalAudioKeysRef.current.clear();
+      evictedTruncatedLocalAudioKeysRef.current.clear();
+      localAudioPreloader.clear();
+      setCacheRevision((rev) => rev + 1);
+    };
+    window.addEventListener(cacheLibraryChangedEventName, handleCacheInvalidate);
+    window.addEventListener(providerPlaybackCacheChangedEvent, handleCacheInvalidate);
+    window.addEventListener(storageRootChangedEvent, handleStorageRootChange);
+    return () => {
+      window.removeEventListener(cacheLibraryChangedEventName, handleCacheInvalidate);
+      window.removeEventListener(providerPlaybackCacheChangedEvent, handleCacheInvalidate);
+      window.removeEventListener(storageRootChangedEvent, handleStorageRootChange);
+    };
+  }, [localAudioPreloader]);
+  useEffect(() => {
     if (!input.roomSnapshot || streamingOnlyPlayback) {
       localAudioPreloader.update([]);
       return;
@@ -158,18 +186,23 @@ export function useRoomSegmentedPlaybackRuntime(input: {
       ...(input.currentTrack ? [input.currentTrack] : []),
       ...getRoomQueuePreloadTracks(input.roomSnapshot)
     ]);
-  }, [input.roomSnapshot, input.currentTrack, streamingOnlyPlayback, localAudioPreloader]);
+  }, [input.roomSnapshot, input.currentTrack, streamingOnlyPlayback, localAudioPreloader, cacheRevision]);
   useEffect(() => () => localAudioPreloader.update([]), [localAudioPreloader]);
   // Offline auto-cache prevention and stream-only playback take priority over
   // the provider-cache preference when multiple strategies are enabled.
-  const sharedCacheEnabled = playbackStrategy.cache === "shared-library-and-provider";
-  const segmentedStreamEnabled = playbackStrategy.stream === "segmented-opus-with-rtp-fallback";
-  const cacheBarrierEnabled = sharedCacheEnabled &&
-    segmentedStreamEnabled &&
-    fullyCachedPlayback &&
-    !preventOfflineAutoLoad &&
-    !streamingOnlyPlayback &&
-    isProviderTrack(input.currentTrack);
+  const sharedCacheEnabled = true;
+  const segmentedStreamEnabled = true;
+  const providerCachePlan = resolveRoomProviderCachePlan({
+    sharedCacheEnabled,
+    segmentedStreamEnabled,
+    streamingOnlyPlayback,
+    fullyCachedPlayback,
+    preventOfflineAutoLoad,
+    isCurrentSource: input.isCurrentSource,
+    roomSnapshot: input.roomSnapshot,
+    track: input.currentTrack
+  });
+  const cacheBarrierEnabled = providerCachePlan.mode === "provider-cache";
   const localAudioTrackKey = resolveLocalAudioTrackKey(input.currentTrack);
   const [localAudioResolution, setLocalAudioResolution] = useState<LocalAudioResolution>({
     key: null,
@@ -177,6 +210,8 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     file: null,
     error: null
   });
+  const [isPreparingProviderCache, setIsPreparingProviderCache] = useState(false);
+  const [failedProviderCacheKey, setFailedProviderCacheKey] = useState<string | null>(null);
   const playbackBarrier = uninterruptedRoomClock;
   const readinessRoomId = input.roomSnapshot?.room.id;
   const readinessTrackId = input.roomSnapshot?.room.playback.currentTrackId ?? null;
@@ -206,17 +241,19 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     localAudioTrackKey
   );
   const usesNativeLocalAudio = !streamingOnlyPlayback && currentLocalAudioAvailable;
-  const nativeLocalAudioTimelineKey = useMemo(() => {
-    const roomPlayback = input.roomSnapshot?.room.playback ?? null;
-    return roomPlayback
-      ? resolveLocalAudioTimelineKey(roomPlayback, playbackBarrier)
-      : null;
-  }, [input.roomSnapshot?.room.playback, playbackBarrier]);
+  const canAdvanceAtTrackEnd = canClientAdvanceAtTrackEnd({
+    isCurrentSource: input.isCurrentSource,
+    isSourceMemberOffline: providerCachePlan.isSourceMemberOffline,
+    roomSnapshot: input.roomSnapshot,
+    activeSessionId: input.activeSessionId
+  });
   const runtimeInputRef = useRef({
     ...input,
     playbackAsset: null as TrackMeta["playbackAsset"] | null,
     streamingOnlyPlayback: false,
     usesNativeLocalAudio: false,
+    isSourceMemberOffline: false,
+    canAdvanceAtTrackEnd: false,
     cacheBarrierEnabled: false,
     playbackBarrier,
     loudnessGainDb: 0,
@@ -232,12 +269,14 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     playbackAsset: currentPlaybackAsset,
     streamingOnlyPlayback,
     usesNativeLocalAudio,
+    isSourceMemberOffline: providerCachePlan.isSourceMemberOffline,
+    canAdvanceAtTrackEnd,
     localAudioResolution,
     cacheBarrierEnabled,
     playbackBarrier,
     loudnessGainDb
   };
-  const { audioRef, isCurrentSource, peerId: runtimePeerId } = input;
+  const { audioRef, isCurrentSource } = input;
   const audioUnlocked = input.audioUnlocked;
   const missingMediaSinceRef = useRef<number | null>(null);
   const mediaEnsureKeyRef = useRef<string | null>(null);
@@ -269,10 +308,80 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     roomId: string;
     revision: number;
   } | null>(null);
-  const nativeLocalAudioTimelineRef = useRef<string | null>(null);
   const remoteAudioTimelineKeyRef = useRef<string | null>(null);
+  const endedAdvanceStateRef = useRef<PlaybackEndedAdvanceState>({
+    timelineKey: null,
+    inFlight: false,
+    completed: false,
+    lastAttemptAtMs: 0
+  });
+  const triggerPlaybackEnded = useCallback(
+    async (roomPlayback: PlaybackSnapshot | null | undefined) => {
+      if (roomPlayback?.status !== "playing") {
+        return false;
+      }
+      const timelineKey = resolvePlaybackEndedTimelineKey(roomPlayback);
+      const nowMs = Date.now();
+      if (
+        !shouldAttemptPlaybackEndedAdvance(
+          endedAdvanceStateRef.current,
+          timelineKey,
+          nowMs
+        )
+      ) {
+        return false;
+      }
+      endedAdvanceStateRef.current = {
+        timelineKey,
+        inFlight: true,
+        completed: false,
+        lastAttemptAtMs: nowMs
+      };
+      let succeeded = false;
+      try {
+        const result = await onPlaybackEnded({ expectedPlayback: roomPlayback });
+        if (result === false) {
+          succeeded = false;
+        } else if (
+          result &&
+          typeof result === "object" &&
+          "playbackRevision" in result
+        ) {
+          succeeded = hasPlaybackTimelineAdvanced(
+            roomPlayback,
+            result as PlaybackSnapshot
+          );
+        } else if (result === null) {
+          const latestPlayback = runtimeInputRef.current.roomSnapshot?.room.playback;
+          succeeded =
+            latestPlayback?.status !== "playing" ||
+            resolvePlaybackEndedTimelineKey(latestPlayback) !== timelineKey;
+        } else {
+          succeeded = true;
+        }
+      } catch {
+        succeeded = false;
+      } finally {
+        if (endedAdvanceStateRef.current.timelineKey === timelineKey) {
+          endedAdvanceStateRef.current = {
+            ...endedAdvanceStateRef.current,
+            inFlight: false,
+            completed: succeeded
+          };
+        }
+      }
+      return succeeded;
+    },
+    [onPlaybackEnded]
+  );
+  const triggerPlaybackEndedRef = useRef(triggerPlaybackEnded);
+  triggerPlaybackEndedRef.current = triggerPlaybackEnded;
   const skippedUnavailableStreamingTimelineRef = useRef<string | null>(null);
   const failedLocalAudioKeysRef = useRef<Set<string>>(new Set());
+  const evictedTruncatedLocalAudioKeysRef = useRef<Set<string>>(new Set());
+  const localAudioResolutionRef = useRef(localAudioResolution);
+  localAudioResolutionRef.current = localAudioResolution;
+  const syncMediaRef = useRef<(() => Promise<void>) | null>(null);
   const readinessPublishKeyRef = useRef<string | null>(null);
   const cacheBarrierParticipationRef = useRef(false);
   const roomId = input.roomSnapshot?.room.id ?? null;
@@ -312,27 +421,30 @@ export function useRoomSegmentedPlaybackRuntime(input: {
 
   useEffect(() => {
     const roomPlayback = input.roomSnapshot?.room.playback;
-    if (!shouldSkipUnavailableStreamingTrack({
-      isCurrentSource: input.isCurrentSource,
-      streamingOnlyPlayback,
-      playback: roomPlayback,
-      currentTrackId: input.currentTrack?.id,
-      playbackAsset: currentPlaybackAsset
-    })) {
+    if (
+      !roomPlayback ||
+      !shouldSkipUnavailableStreamingTrack({
+        isCurrentSource: input.isCurrentSource,
+        streamingOnlyPlayback,
+        playback: roomPlayback,
+        currentTrackId: input.currentTrack?.id,
+        playbackAsset: currentPlaybackAsset
+      })
+    ) {
       return;
     }
 
     const timelineKey = [
       input.roomSnapshot?.room.id,
-      roomPlayback?.currentTrackId,
-      roomPlayback?.mediaEpoch
+      roomPlayback.currentTrackId,
+      roomPlayback.mediaEpoch
     ].join(":");
     if (skippedUnavailableStreamingTimelineRef.current === timelineKey) {
       return;
     }
     skippedUnavailableStreamingTimelineRef.current = timelineKey;
     setStatusMessage(`《${input.currentTrack?.title ?? "当前歌曲"}》没有可用播放资产，已跳过。`);
-    void onPlaybackEnded();
+    void onPlaybackEnded({ expectedPlayback: roomPlayback });
   }, [
     currentPlaybackAsset,
     input.currentTrack?.id,
@@ -361,13 +473,17 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     }
 
     if (streamingOnlyPlayback) {
-      setLocalAudioResolution({
-        key: localAudioTrackKey,
-        status: "missing",
-        file: null,
-        loudness: undefined,
-        error: null
-      });
+      setLocalAudioResolution((current) =>
+        current.key === null && current.status === "missing" && current.file === null
+          ? current
+          : {
+            key: null,
+            status: "missing",
+            file: null,
+            loudness: undefined,
+            error: null
+          }
+      );
       return;
     }
 
@@ -382,7 +498,17 @@ export function useRoomSegmentedPlaybackRuntime(input: {
       return;
     }
 
+    const existingResolution = localAudioResolutionRef.current;
+    if (
+      existingResolution.key === localAudioTrackKey &&
+      existingResolution.status === "available" &&
+      existingResolution.file !== null
+    ) {
+      return;
+    }
+
     let cancelled = false;
+    const loudnessController = new AbortController();
     // Do not flip an already-resolved key back to "checking". That briefly
     // cleared the source media fanout on every redundant effect re-run.
     setLocalAudioResolution((current) => {
@@ -410,7 +536,10 @@ export function useRoomSegmentedPlaybackRuntime(input: {
         error: null
       });
       if (!track.loudness && file) {
-        void analyzeAudioBlobLoudness(file).then((loudness) => {
+        void analyzeAudioBlobLoudness(file, {
+          cacheKey: track.fileHash,
+          signal: loudnessController.signal
+        }).then((loudness) => {
           if (cancelled || !loudness) return;
           setLocalAudioResolution((current) => current.key === localAudioTrackKey
             ? { ...current, loudness }
@@ -431,6 +560,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
 
     return () => {
       cancelled = true;
+      loudnessController.abort();
     };
   }, [
     // currentTrack identity is stabilized by resolveStableCurrentTrack; keep it
@@ -444,8 +574,135 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     input.currentTrack?.title,
     localAudioTrackKey,
     localAudioPreloader,
-    streamingOnlyPlayback
+    streamingOnlyPlayback,
+    cacheRevision
   ]);
+
+  const providerCacheAttemptKey =
+    providerCachePlan.mode !== "none" &&
+    providerCachePlan.source &&
+    localAudioTrackKey &&
+    roomId
+      ? [
+          roomId,
+          input.currentTrack?.id ?? "none",
+          readinessMediaEpoch,
+          localAudioTrackKey,
+          providerCachePlan.mode
+        ].join(":")
+      : null;
+  const providerCacheFailed =
+    providerCacheAttemptKey !== null && failedProviderCacheKey === providerCacheAttemptKey;
+  const providerCacheSourceProvider = providerCachePlan.source?.provider ?? null;
+  const providerCacheSourceTrackId = providerCachePlan.source?.trackId ?? null;
+  const providerCacheSourceLabel = providerCachePlan.source?.label ?? null;
+
+  useEffect(() => {
+    const snapshot = runtimeInputRef.current.roomSnapshot;
+    const track = runtimeInputRef.current.currentTrack;
+    if (
+      !providerCacheAttemptKey ||
+      !snapshot ||
+      !track ||
+      !localAudioTrackKey ||
+      !providerCacheSourceProvider ||
+      !providerCacheSourceTrackId ||
+      !providerCacheSourceLabel ||
+      providerCacheFailed ||
+      failedLocalAudioKeysRef.current.has(localAudioTrackKey)
+    ) {
+      setIsPreparingProviderCache(false);
+      return;
+    }
+
+    if (
+      localAudioResolution.key !== localAudioTrackKey ||
+      localAudioResolution.status !== "missing"
+    ) {
+      setIsPreparingProviderCache(false);
+      return;
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+    const activeAttemptKey = providerCacheAttemptKey;
+    setIsPreparingProviderCache(true);
+
+    void ensureOfflineProviderPlaybackAsset({
+      roomSnapshot: snapshot,
+      track,
+      source: {
+        provider: providerCacheSourceProvider,
+        trackId: providerCacheSourceTrackId,
+        label: providerCacheSourceLabel
+      },
+      forceDownload: providerCachePlan.mode === "provider-cache",
+      onStatus: (message) => {
+        if (!cancelled) {
+          setStatusMessage(message);
+        }
+      },
+      signal: controller.signal
+    })
+      .then((result) => {
+        if (cancelled) return;
+        setIsPreparingProviderCache(false);
+        if (!result.file) {
+          setFailedProviderCacheKey(activeAttemptKey);
+          return;
+        }
+        setLocalAudioResolution({
+          key: localAudioTrackKey,
+          status: "available",
+          file: result.file,
+          ...(track.loudness
+            ? { loudness: track.loudness }
+            : result.loudness
+              ? { loudness: result.loudness }
+              : {}),
+          error: null
+        });
+        if (!track.loudness && !result.loudness) {
+          void analyzeAudioBlobLoudness(result.file, {
+            cacheKey: track.fileHash,
+            signal: controller.signal
+          }).then((loudness) => {
+            if (cancelled || !loudness) return;
+            setLocalAudioResolution((current) =>
+              current.key === localAudioTrackKey ? { ...current, loudness } : current
+            );
+          });
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setIsPreparingProviderCache(false);
+        setFailedProviderCacheKey(activeAttemptKey);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    localAudioResolution.key,
+    localAudioResolution.status,
+    localAudioTrackKey,
+    providerCacheAttemptKey,
+    providerCacheFailed,
+    providerCachePlan.mode,
+    providerCacheSourceLabel,
+    providerCacheSourceProvider,
+    providerCacheSourceTrackId,
+    setStatusMessage
+  ]);
+
+  const cacheAttemptPending =
+    isPreparingProviderCache ||
+    (providerCachePlan.mode === "provider-cache" &&
+      localAudioResolution.key === localAudioTrackKey &&
+      localAudioResolution.status === "missing" &&
+      !providerCacheFailed);
 
   useEffect(() => {
     const trackId = readinessTrackId;
@@ -479,7 +736,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     const report = resolveCacheReadinessReport({
       cacheRequested,
       localReady,
-      cacheAttemptPending: false,
+      cacheAttemptPending,
       localAudioStatus: localAudioResolution.status
     });
     cacheBarrierParticipationRef.current = report.cacheEnabled;
@@ -511,6 +768,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     return () => window.clearInterval(interval);
   }, [
     cacheBarrierEnabled,
+    cacheAttemptPending,
     readinessActiveSessionId,
     readinessPeerId,
     publishReadiness,
@@ -554,7 +812,6 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     if (hasRecentReceiverRtp && !input.forceRecovery && !input.forceRecreate) {
       return;
     }
-    input.runtime.setMediaConnectionState("reconnecting");
     input.runtime.recordPeerDiagnostic({
       peerId: input.sourcePeerId,
       channelKind: "media",
@@ -623,6 +880,32 @@ export function useRoomSegmentedPlaybackRuntime(input: {
       : current);
   }, []);
 
+  const evictTruncatedLocalAudio = useCallback((key: string, track: TrackMeta | null) => {
+    localAudioPreloader.clear();
+    if (track) {
+      const source = resolveProviderTrackSource(track);
+      void evictRoomLocalAudioCache({
+        fileHash: track.fileHash,
+        provider: source?.provider,
+        providerTrackId: source?.trackId ?? null
+      }).catch(() => undefined);
+    }
+    if (evictedTruncatedLocalAudioKeysRef.current.has(key)) {
+      markLocalAudioUnavailable(key, "本地音频时长与曲目不符，已切换为房间流式播放。");
+      return;
+    }
+    evictedTruncatedLocalAudioKeysRef.current.add(key);
+    setStatusMessage("检测到不完整的本地缓存音频，已自动清理并切换完整音源。");
+    setLocalAudioResolution((current) => current.key === key
+      ? {
+        key,
+        status: "missing",
+        file: null,
+        error: "检测到不完整的本地缓存音频。"
+      }
+      : current);
+  }, [localAudioPreloader, markLocalAudioUnavailable, setStatusMessage]);
+
   const playback = useSegmentedOpusPlayback({
     roomSnapshot: input.roomSnapshot,
     currentTrack: input.currentTrack,
@@ -638,8 +921,16 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     loudnessGainDb,
     audioUnlocked: input.audioUnlocked,
   });
+  const currentRoomPlayback = input.roomSnapshot?.room.playback ?? null;
+  const currentMediaPlaybackIdentity = currentRoomPlayback?.currentTrackId
+    ? resolveLocalAudioTimelineKey(currentRoomPlayback, playbackBarrier)
+    : null;
+  const visibleMediaPlayback = useMemo(
+    () => resolveVisibleMediaPlayback(mediaPlayback, currentMediaPlaybackIdentity),
+    [mediaPlayback, currentMediaPlaybackIdentity]
+  );
   const usesSegmentedPlayback = input.isCurrentSource && !usesNativeLocalAudio;
-  const visiblePlayback = usesSegmentedPlayback ? playback : mediaPlayback;
+  const visiblePlayback = usesSegmentedPlayback ? playback : visibleMediaPlayback;
 
   useEffect(() => {
     roomMediaPlaybackStore.setState(visiblePlayback);
@@ -654,39 +945,6 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     audioRef,
     readinessPlaybackStatus,
     playbackBarrier.blocked
-  ]);
-
-  useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    roomAudioOutput.applyVolume({
-      localAudio: audio,
-      volume: input.volume,
-      loudnessGainDb
-    });
-  }, [audioRef, input.volume, loudnessGainDb]);
-
-  useEffect(() => {
-    if (!usesNativeLocalAudio) {
-      nativeLocalAudioTimelineRef.current = null;
-      return;
-    }
-
-    const previousTimelineKey = nativeLocalAudioTimelineRef.current;
-    nativeLocalAudioTimelineRef.current = nativeLocalAudioTimelineKey;
-    if (
-      previousTimelineKey !== null &&
-      previousTimelineKey !== nativeLocalAudioTimelineKey
-    ) {
-      // Seeking keeps the room status as "playing" while the server assigns
-      // a new clock anchor. Only a real timeline replacement may interrupt
-      // the cached element; playbackRevision updates are routine sync data.
-      audioRef.current?.pause();
-    }
-  }, [
-    audioRef,
-    usesNativeLocalAudio,
-    nativeLocalAudioTimelineKey
   ]);
 
   useEffect(() => {
@@ -714,7 +972,12 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     const usesNativeLocalAudio = runtime.usesNativeLocalAudio;
     const usesLocalAudio = !runtime.isCurrentSource && usesNativeLocalAudio;
     const usesSegmentedPlayback = runtime.isCurrentSource && !usesNativeLocalAudio;
-    const visiblePlayback = usesSegmentedPlayback ? playback : mediaPlayback;
+    const runtimeMediaPlaybackIdentity = roomPlayback?.currentTrackId
+      ? resolveLocalAudioTimelineKey(roomPlayback, runtime.playbackBarrier)
+      : null;
+    const visiblePlayback = usesSegmentedPlayback
+      ? playback
+      : resolveVisibleMediaPlayback(mediaPlayback, runtimeMediaPlaybackIdentity);
     const mediaSession =
       roomPlayback?.currentTrackId && runtime.playbackAsset
         ? createPlaybackMediaSession({
@@ -826,6 +1089,9 @@ export function useRoomSegmentedPlaybackRuntime(input: {
       const operationTimelineKey = roomPlayback
         ? resolveLocalAudioTimelineKey(roomPlayback, runtime.playbackBarrier)
         : null;
+      const operationPlaybackIdentity = roomPlayback?.currentTrackId
+        ? operationTimelineKey
+        : null;
       const sourcePeerId = resolveCurrentSourcePeerId(runtime.roomSnapshot, roomPlayback);
       const bitrateKbps = runtime.playbackAsset
         ? preferredAudioRtpBitrateKbps
@@ -876,7 +1142,8 @@ export function useRoomSegmentedPlaybackRuntime(input: {
             ownedUnitCount: 0,
             totalUnitCount: runtime.playbackAsset?.unitCount ?? 0,
             audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
-            lastError: "正在等待进度调整同步确认。"
+            lastError: "正在等待进度调整同步确认。",
+            playbackIdentity: operationPlaybackIdentity
           });
         }
         return;
@@ -895,7 +1162,8 @@ export function useRoomSegmentedPlaybackRuntime(input: {
               ownedUnitCount: 0,
               totalUnitCount: 0,
               audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
-              lastError: "当前歌曲缺少匹配的曲库播放资产，无法进行流式播放。"
+              lastError: "当前歌曲缺少匹配的曲库播放资产，无法进行流式播放。",
+              playbackIdentity: operationPlaybackIdentity
             });
           }
           return;
@@ -939,7 +1207,8 @@ export function useRoomSegmentedPlaybackRuntime(input: {
             ownedUnitCount: 0,
             totalUnitCount: runtime.playbackAsset?.unitCount ?? 0,
             audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
-            lastError: null
+            lastError: null,
+            playbackIdentity: operationPlaybackIdentity
           });
         }
         return;
@@ -984,7 +1253,8 @@ export function useRoomSegmentedPlaybackRuntime(input: {
               ownedUnitCount: 0,
               totalUnitCount,
               audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
-              lastError: null
+              lastError: null,
+              playbackIdentity: operationPlaybackIdentity
             });
           }
           return;
@@ -1031,6 +1301,17 @@ export function useRoomSegmentedPlaybackRuntime(input: {
               lastCurrentTime: null,
               hasStarted: false
             };
+            if (!cancelled) {
+              setMediaPlayback({
+                state: "buffering",
+                bufferedMs: 0,
+                ownedUnitCount: 0,
+                totalUnitCount,
+                audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
+                lastError: null,
+                playbackIdentity: operationPlaybackIdentity
+              });
+            }
             const metadataReady = waitForLocalAudioMetadata(audio);
             audio.load();
             await metadataReady;
@@ -1055,6 +1336,16 @@ export function useRoomSegmentedPlaybackRuntime(input: {
           }
           if (audio.error) {
             throw new Error("本地音频文件无法解码。");
+          }
+          if (
+            isTruncatedNativeLocalAudio({
+              audioDurationSeconds: audio.duration,
+              trackDurationMs: activeRuntime.currentTrack?.durationMs
+            })
+          ) {
+            clearLocalAudioSource(audio);
+            evictTruncatedLocalAudio(localAudioKey, activeRuntime.currentTrack);
+            return;
           }
 
           const timelineKey = resolveLocalAudioTimelineKey(
@@ -1083,16 +1374,30 @@ export function useRoomSegmentedPlaybackRuntime(input: {
           const elementDurationSeconds = Number.isFinite(audio.duration) && audio.duration > 0
             ? audio.duration
             : Math.max(0, (activeRuntime.currentTrack?.durationMs ?? 0) / 1000);
+          const targetPositionSeconds = targetPositionMs / 1000;
           const targetSeconds = elementDurationSeconds > 0
-            ? Math.min(targetPositionMs / 1000, Math.max(0, elementDurationSeconds - 0.05))
-            : targetPositionMs / 1000;
+            ? Math.min(targetPositionSeconds, Math.max(0, elementDurationSeconds - 0.05))
+            : targetPositionSeconds;
           const shouldForceSync = localAudioTimelineKeyRef.current !== timelineKey;
+          const wasEnded = Boolean(audio.ended);
+          const atNaturalEnd = isNativeLocalAudioAtNaturalEnd({
+            status: activeRoomPlayback.status,
+            audioEnded: wasEnded,
+            shouldForceSync,
+            elementDurationSeconds,
+            targetPositionSeconds
+          });
+          const needsSeek =
+            !atNaturalEnd &&
+            (!Number.isFinite(audio.currentTime) ||
+              Math.abs(audio.currentTime - targetSeconds) >= localAudioSeekToleranceSeconds ||
+              (wasEnded && elementDurationSeconds > 0 && targetSeconds < elementDurationSeconds - 0.1));
           if (
-            shouldForceSync ||
-            !Number.isFinite(audio.currentTime) ||
-            Math.abs(audio.currentTime - targetSeconds) >= localAudioSeekToleranceSeconds
+            !atNaturalEnd &&
+            (needsSeek ||
+              (shouldForceSync && (activeRoomPlayback.status !== "playing" || audio.paused || wasEnded)))
           ) {
-            if (shouldForceSync) {
+            if (shouldForceSync && activeRoomPlayback.status !== "playing") {
               audio.pause();
             }
             audio.currentTime = Math.max(0, targetSeconds);
@@ -1124,13 +1429,14 @@ export function useRoomSegmentedPlaybackRuntime(input: {
                 ownedUnitCount: 0,
                 totalUnitCount,
                 audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
-                lastError: null
+                lastError: null,
+                playbackIdentity: timelineKey
               });
             }
             return;
           }
 
-          const audioContextState = roomAudioOutput.getSharedAudioContext()?.state ?? null;
+          let audioContextState = roomAudioOutput.getSharedAudioContext()?.state ?? null;
           let sourceBroadcastStream: MediaStream | null = null;
           if (activeRuntime.isCurrentSource) {
             sourceBroadcastStream = roomAudioOutput.bindLocalAudioElement(audio, {
@@ -1168,6 +1474,16 @@ export function useRoomSegmentedPlaybackRuntime(input: {
             activeRuntime.audibleRef.current === true
           );
 
+          if (
+            activeRuntime.isCurrentSource &&
+            activeRuntime.audioUnlocked &&
+            audioContextState !== "running"
+          ) {
+            await roomAudioOutput.resumeSharedAudioContext();
+            if (!isCurrentLocalAudioRequest()) return;
+            audioContextState = roomAudioOutput.getSharedAudioContext()?.state ?? null;
+          }
+
           if (shouldWaitForLocalAudioContext({
             isCurrentSource: activeRuntime.isCurrentSource,
             audioUnlocked: activeRuntime.audioUnlocked,
@@ -1180,22 +1496,26 @@ export function useRoomSegmentedPlaybackRuntime(input: {
                 ownedUnitCount: 0,
                 totalUnitCount,
                 audioContextState,
-                lastError: null
+                lastError: null,
+                playbackIdentity: timelineKey
               });
             }
             return;
           }
 
-          if (audio.ended && elementDurationSeconds > 0 && targetSeconds >= elementDurationSeconds - 0.1) {
-            audio.pause();
+          if (atNaturalEnd) {
+            if (activeRuntime.canAdvanceAtTrackEnd) {
+              void triggerPlaybackEndedRef.current(activeRoomPlayback);
+            }
             if (!cancelled) {
               setMediaPlayback({
-                state: "paused",
+                state: "ended",
                 bufferedMs: 0,
                 ownedUnitCount: 0,
                 totalUnitCount,
                 audioContextState,
-                lastError: null
+                lastError: null,
+                playbackIdentity: timelineKey
               });
             }
             return;
@@ -1211,6 +1531,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
             });
           };
           const result = await roomAudioOutput.playElement(audio, {
+            force: shouldForceSync || wasEnded,
             // AudioContext resume can be asynchronous. Check again directly
             // before element.play() so a pause or seek cannot revive this old
             // local-cache request after the room timeline has moved on.
@@ -1228,14 +1549,17 @@ export function useRoomSegmentedPlaybackRuntime(input: {
           }
           if (!result.ok) {
             if (isAudioPlaybackBlockedError(result.error)) {
-              setAudioUnlocked(false);
+              if (typeof document === "undefined" || !document.hidden) {
+                setAudioUnlocked(false);
+              }
               setMediaPlayback({
                 state: "awaiting-unlock",
                 bufferedMs: 0,
                 ownedUnitCount: 0,
                 totalUnitCount,
                 audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
-                lastError: result.error
+                lastError: result.error,
+                playbackIdentity: timelineKey
               });
               return;
             }
@@ -1251,7 +1575,8 @@ export function useRoomSegmentedPlaybackRuntime(input: {
                 ownedUnitCount: 0,
                 totalUnitCount,
                 audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
-                lastError: result.error
+                lastError: result.error,
+                playbackIdentity: timelineKey
               });
               return;
             }
@@ -1287,14 +1612,14 @@ export function useRoomSegmentedPlaybackRuntime(input: {
             audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
             nativeHealth.hasStarted &&
             now - nativeHealth.lastProgressAtMs < 1_500;
-          activeRuntime.setMediaConnectionState(actuallyPlaying ? "live" : "buffering");
           setMediaPlayback({
             state: actuallyPlaying ? "live" : "buffering",
             bufferedMs: 0,
             ownedUnitCount: 0,
             totalUnitCount,
             audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
-            lastError: actuallyPlaying ? null : "音频元素尚未产生实际播放进度。"
+            lastError: actuallyPlaying ? null : "音频元素尚未产生实际播放进度。",
+            playbackIdentity: timelineKey
           });
         } catch (error) {
           if (cancelled) return;
@@ -1309,7 +1634,8 @@ export function useRoomSegmentedPlaybackRuntime(input: {
               ownedUnitCount: 0,
               totalUnitCount,
               audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
-              lastError: detail
+              lastError: detail,
+              playbackIdentity: operationPlaybackIdentity
             });
             return;
           }
@@ -1378,7 +1704,8 @@ export function useRoomSegmentedPlaybackRuntime(input: {
           ownedUnitCount: 0,
           totalUnitCount,
           audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
-          lastError: null
+          lastError: null,
+          playbackIdentity: operationPlaybackIdentity
         });
         return;
       }
@@ -1414,7 +1741,8 @@ export function useRoomSegmentedPlaybackRuntime(input: {
           ownedUnitCount: 0,
           totalUnitCount,
           audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
-          lastError: null
+          lastError: null,
+          playbackIdentity: operationPlaybackIdentity
         });
         return;
       }
@@ -1586,7 +1914,8 @@ export function useRoomSegmentedPlaybackRuntime(input: {
             ...idlePlaybackSnapshot(),
             state: blocked ? "awaiting-unlock" : "buffering",
             audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
-            lastError: blocked ? null : result.error
+            lastError: blocked ? null : result.error,
+            playbackIdentity: operationPlaybackIdentity
           });
           return;
         }
@@ -1610,7 +1939,8 @@ export function useRoomSegmentedPlaybackRuntime(input: {
             ownedUnitCount: 0,
             totalUnitCount,
             audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
-            lastError: null
+            lastError: null,
+            playbackIdentity: operationPlaybackIdentity
           });
         }
         return;
@@ -1634,7 +1964,8 @@ export function useRoomSegmentedPlaybackRuntime(input: {
           ownedUnitCount: 0,
           totalUnitCount,
           audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
-          lastError: null
+          lastError: null,
+          playbackIdentity: operationPlaybackIdentity
         });
       }
     };
@@ -1671,6 +2002,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
       return operation;
     };
 
+    syncMediaRef.current = syncMedia;
     void syncMedia();
     const interval = window.setInterval(() => void syncMedia(), 250);
     const unsubscribeRemoteAudioTrack = subscribeRemoteAudioTrack?.(() => {
@@ -1684,6 +2016,9 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     const mountedAudio = audioRef.current;
     return () => {
       cancelled = true;
+      if (syncMediaRef.current === syncMedia) {
+        syncMediaRef.current = null;
+      }
       window.clearInterval(interval);
       unsubscribeRemoteAudioTrack?.();
       unsubscribeBroadcastStream?.();
@@ -1710,15 +2045,27 @@ export function useRoomSegmentedPlaybackRuntime(input: {
   }, [
     audioRef,
     clearLocalAudioSource,
+    evictTruncatedLocalAudio,
     markLocalAudioUnavailable,
     setAudioUnlocked,
     setMediaPlayback,
     isCurrentSource,
     roomId,
-    input.roomSnapshot?.room.playback.currentTrackId,
-    input.roomSnapshot?.room.playback.mediaEpoch,
     ensureListenerMediaConnection,
     subscribeRemoteAudioTrack
+  ]);
+
+  useEffect(() => {
+    void syncMediaRef.current?.();
+  }, [
+    streamingOnlyPlayback,
+    usesNativeLocalAudio,
+    input.roomSnapshot?.room.playback.status,
+    input.roomSnapshot?.room.playback.playbackRevision,
+    input.roomSnapshot?.room.playback.currentTrackId,
+    input.roomSnapshot?.room.playback.mediaEpoch,
+    input.roomSnapshot?.room.playback.startAt,
+    input.roomSnapshot?.room.playback.startedAt
   ]);
 
   useEffect(() => {
@@ -1792,6 +2139,13 @@ export function useRoomSegmentedPlaybackRuntime(input: {
         localAudio: audioRef.current,
         volume: input.volume,
         loudnessGainDb
+      }).then((resumed) => {
+        if (resumed && roomAudioOutput.isActivated() && roomAudioOutput.isAudioContextReady()) {
+          setAudioUnlocked(true);
+        }
+        if (resumed) {
+          void syncMediaRef.current?.();
+        }
       });
     };
 
@@ -1803,51 +2157,96 @@ export function useRoomSegmentedPlaybackRuntime(input: {
       window.removeEventListener("pageshow", restoreAudioOutput);
       window.removeEventListener("focus", restoreAudioOutput);
     };
-  }, [audioRef, input.volume, loudnessGainDb]);
-
-  const lastReportedErrorRef = useRef<string | null>(null);
-  const completedTimelineRef = useRef<string | null>(null);
+  }, [audioRef, input.volume, loudnessGainDb, setAudioUnlocked]);
 
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio || !input.isCurrentSource) {
+    if (!audio || !usesNativeLocalAudio) {
       return;
     }
 
     const handleEnded = () => {
       const runtime = runtimeInputRef.current;
-      const roomPlayback = runtime.roomSnapshot?.room.playback;
+      const roomPlayback = runtime.roomSnapshot?.room.playback ?? null;
+      const expectedTimelineKey = roomPlayback?.currentTrackId
+        ? resolveLocalAudioTimelineKey(roomPlayback, runtime.playbackBarrier)
+        : null;
+      const elementDurationSeconds = Number.isFinite(audio.duration) && audio.duration > 0
+        ? audio.duration
+        : Math.max(0, (runtime.currentTrack?.durationMs ?? 0) / 1000);
+      const targetPositionSeconds = roomPlayback
+        ? resolveRoomAudioPositionMs(roomPlayback, getRoomPlaybackClockNowMs(), runtime.playbackBarrier) / 1000
+        : 0;
       if (
-        !runtime.usesNativeLocalAudio ||
-        roomPlayback?.status !== "playing" ||
-        roomPlayback.currentTrackId !== runtime.currentTrack?.id
+        !roomPlayback ||
+        !expectedTimelineKey ||
+        !shouldAcceptNativeLocalAudioEnded({
+          usesNativeLocalAudio: runtime.usesNativeLocalAudio,
+          status: roomPlayback.status,
+          playbackTrackId: roomPlayback.currentTrackId,
+          currentTrackId: runtime.currentTrack?.id,
+          activeLocalAudioKey: runtime.localAudioResolution.key,
+          boundObjectUrlKey: localAudioObjectUrlRef.current?.key,
+          boundObjectUrl: localAudioObjectUrlRef.current?.url,
+          audioSrc: audio.src,
+          readyKey: localAudioReadyKeyRef.current,
+          appliedTimelineKey: localAudioTimelineKeyRef.current,
+          expectedTimelineKey,
+          elementDurationSeconds,
+          targetPositionSeconds,
+          trackDurationMs: runtime.currentTrack?.durationMs
+        })
       ) {
         return;
       }
-      const timelineKey = [
-        roomPlayback.currentTrackId,
-        roomPlayback.mediaEpoch,
-        roomPlayback.startAt ?? roomPlayback.startedAt
-      ].join(":");
-      if (completedTimelineRef.current === timelineKey) return;
-      completedTimelineRef.current = timelineKey;
-      void onPlaybackEnded();
+      setMediaPlayback((current) => ({
+        ...current,
+        state: "ended",
+        bufferedMs: 0,
+        ownedUnitCount: 0,
+        audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? current.audioContextState,
+        lastError: null,
+        playbackIdentity: expectedTimelineKey
+      }));
+      if (runtime.canAdvanceAtTrackEnd) {
+        void triggerPlaybackEnded(roomPlayback);
+      }
     };
 
     audio.addEventListener("ended", handleEnded);
     return () => audio.removeEventListener("ended", handleEnded);
-  }, [audioRef, input.isCurrentSource, onPlaybackEnded]);
+  }, [
+    audioRef,
+    setMediaPlayback,
+    triggerPlaybackEnded,
+    usesNativeLocalAudio
+  ]);
 
   useEffect(() => {
     if (
-      usesSegmentedPlayback &&
-      audioUnlocked &&
-      playback.state === "awaiting-unlock" &&
-      playback.audioContextState !== "running"
+      !usesSegmentedPlayback ||
+      !audioUnlocked ||
+      playback.state !== "awaiting-unlock" ||
+      playback.audioContextState === "running"
     ) {
+      return;
+    }
+
+    let cancelled = false;
+    void roomAudioOutput.resumeSharedAudioContext().then((resumed) => {
+      if (cancelled || resumed) {
+        return;
+      }
+      if (typeof document !== "undefined" && document.hidden) {
+        return;
+      }
       setAudioUnlocked(false);
       setStatusMessage("音频上下文已暂停，请点击播放或在房间内交互以恢复声音。");
-    }
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [
     audioUnlocked,
     playback.audioContextState,
@@ -1856,18 +2255,6 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     setStatusMessage,
     usesSegmentedPlayback
   ]);
-
-  useEffect(() => {
-    if (visiblePlayback.lastError && visiblePlayback.lastError !== lastReportedErrorRef.current) {
-      lastReportedErrorRef.current = visiblePlayback.lastError;
-      setLastSourceStartError(visiblePlayback.lastError);
-      return;
-    }
-    if (!visiblePlayback.lastError && lastReportedErrorRef.current && visiblePlayback.state === "live") {
-      lastReportedErrorRef.current = null;
-      setLastSourceStartError(null);
-    }
-  }, [setLastSourceStartError, visiblePlayback.lastError, visiblePlayback.state]);
 
   useEffect(() => {
     if (!input.isCurrentSource) {
@@ -1891,85 +2278,53 @@ export function useRoomSegmentedPlaybackRuntime(input: {
   }, [input.isCurrentSource, playback.sourceHealth, setStatusMessage]);
 
   useEffect(() => {
-    if (input.isCurrentSource) {
-      if (playback.sourceHealth === "source-underrun") {
-        setMediaConnectionState("buffering");
-      } else if (playback.sourceHealth === "source-silent") {
-        setMediaConnectionState("reconnecting");
-      } else if (playback.sourceHealth === "source-ready") {
-        setMediaConnectionState("live");
-      }
-    }
-  }, [input.isCurrentSource, playback.sourceHealth, setMediaConnectionState]);
-
-  useEffect(() => {
-    if (visiblePlayback.state === "live") {
-      setSourceStartState("live");
-      setMediaConnectionState(
-        input.isCurrentSource && visiblePlayback.sourceHealth === "source-silent"
-          ? "reconnecting"
-          : "live"
-      );
-      setLastSourceStartError(null);
-      return;
-    }
-    if (visiblePlayback.state === "buffering") {
-      setSourceStartState("starting");
-      setMediaConnectionState("buffering");
-      if (visiblePlayback.lastError) {
-        setLastSourceStartError(visiblePlayback.lastError);
-      }
-      return;
-    }
-    if (visiblePlayback.state === "awaiting-unlock") {
-      setSourceStartState("awaiting-unlock");
-      setMediaConnectionState("connecting");
-      return;
-    }
-    if (visiblePlayback.state === "ended") {
-      setSourceStartState("live");
-      setMediaConnectionState("live");
-      return;
-    }
-    if (visiblePlayback.state === "unavailable") {
-      setSourceStartState("failed");
-      setMediaConnectionState("failed");
-      setLastSourceStartError(visiblePlayback.lastError ?? "当前播放源媒体轨道不可用。");
-      return;
-    }
-    setSourceStartState("idle");
-    setMediaConnectionState("idle");
-  }, [
-    input.isCurrentSource,
-    setLastSourceStartError,
-    setMediaConnectionState,
-    setSourceStartState,
-    visiblePlayback.lastError,
-    visiblePlayback.sourceHealth,
-    visiblePlayback.state
-  ]);
-
-  useEffect(() => {
-    if (playback.state !== "ended" || !isCurrentSource) return;
+    if (visiblePlayback.state !== "ended" || !canAdvanceAtTrackEnd) return;
     const room = roomSnapshot?.room;
     const activePlayback = room?.playback;
-    if (!room || !activePlayback?.currentTrackId) return;
-    if (localPeerId !== runtimePeerId) return;
-    const timelineKey = [
-      activePlayback.currentTrackId,
-      activePlayback.mediaEpoch,
-      activePlayback.startAt
-    ].join(":");
-    if (completedTimelineRef.current === timelineKey) return;
-    completedTimelineRef.current = timelineKey;
-    void onPlaybackEnded();
+    if (
+      !room ||
+      !activePlayback?.currentTrackId ||
+      activePlayback.status !== "playing" ||
+      activePlayback.currentTrackId !== input.currentTrack?.id
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    let retryTimer: number | null = null;
+    const attemptEndAdvance = () => {
+      if (cancelled) return;
+      void triggerPlaybackEnded(activePlayback).then((advanced) => {
+        if (cancelled || advanced) {
+          return;
+        }
+        const timelineKey = resolvePlaybackEndedTimelineKey(activePlayback);
+        if (
+          endedAdvanceStateRef.current.completed &&
+          endedAdvanceStateRef.current.timelineKey === timelineKey
+        ) {
+          return;
+        }
+        if (retryTimer !== null) {
+          window.clearTimeout(retryTimer);
+        }
+        retryTimer = window.setTimeout(attemptEndAdvance, playbackEndedRetryCooldownMs);
+      });
+    };
+    attemptEndAdvance();
+
+    return () => {
+      cancelled = true;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
+    };
   }, [
-    isCurrentSource,
-    localPeerId,
-    onPlaybackEnded,
-    playback.state,
+    canAdvanceAtTrackEnd,
+    input.currentTrack?.id,
     roomSnapshot,
-    runtimePeerId
+    triggerPlaybackEnded,
+    visiblePlayback.state
   ]);
 
   const audioPath = resolveRoomAudioPath({

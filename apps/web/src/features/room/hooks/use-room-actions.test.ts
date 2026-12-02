@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createPendingPausePlayback,
   createPendingSeekPlayback,
+  hasPlaybackTimelineAdvanced,
+  resolvePlaybackMutationPreflight,
   runBestEffortRoomLeave,
   shouldRetryPlaybackMutationAfterConflict,
   shouldResetPlayerAfterQueueRemoval,
@@ -124,6 +126,83 @@ describe("playback mutation conflict retry", () => {
       })
     ).toBe(false);
   });
+
+  it("skips retrying track advance when single-track repeat already restarted on the server", () => {
+    const expectedTarget = {
+      currentTrackId: "track_1",
+      currentQueueItemId: "queue_1",
+      status: "playing" as const,
+      startAt: "2026-07-22T00:00:00.000Z",
+      startedAt: "2026-07-22T00:00:00.000Z"
+    };
+
+    expect(
+      shouldRetryPlaybackMutationAfterConflict(
+        expectedTarget,
+        {
+          ...expectedTarget,
+          startAt: "2026-07-22T00:03:00.000Z",
+          startedAt: "2026-07-22T00:03:00.000Z"
+        },
+        { requireSameTimelineAnchor: true }
+      )
+    ).toBe(false);
+
+    expect(
+      shouldRetryPlaybackMutationAfterConflict(
+        expectedTarget,
+        {
+          ...expectedTarget,
+          status: "paused"
+        },
+        { requireSameTimelineAnchor: true }
+      )
+    ).toBe(false);
+
+    expect(
+      shouldRetryPlaybackMutationAfterConflict(
+        expectedTarget,
+        expectedTarget,
+        { requireSameTimelineAnchor: true }
+      )
+    ).toBe(true);
+  });
+
+  it("detects whether a playback timeline actually advanced or rolled back", () => {
+    const previous = {
+      status: "playing" as const,
+      currentTrackId: "track_1",
+      currentQueueItemId: "queue_1",
+      playbackAssetId: "asset_1",
+      startAt: "2026-07-22T00:00:00.000Z",
+      startedAt: "2026-07-22T00:00:00.000Z",
+      sourceSessionId: "session_1",
+      sourcePeerId: "peer_1",
+      sourceTrackId: "track_1",
+      positionMs: 0,
+      queueVersion: 1,
+      playbackRevision: 4,
+      mediaEpoch: 1,
+      playbackMode: "single" as const
+    };
+
+    expect(hasPlaybackTimelineAdvanced(previous, previous)).toBe(false);
+    expect(hasPlaybackTimelineAdvanced(previous, null)).toBe(false);
+    expect(
+      hasPlaybackTimelineAdvanced(previous, {
+        ...previous,
+        playbackRevision: 5
+      })
+    ).toBe(false);
+    expect(
+      hasPlaybackTimelineAdvanced(previous, {
+        ...previous,
+        startAt: "2026-07-22T00:03:00.000Z",
+        startedAt: "2026-07-22T00:03:00.000Z",
+        playbackRevision: 5
+      })
+    ).toBe(true);
+  });
 });
 
 describe("runBestEffortRoomLeave", () => {
@@ -169,5 +248,157 @@ describe("runBestEffortRoomLeave", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("invokes onRemoteSettled only after the remote leave request settles", async () => {
+    const events: string[] = [];
+    let resolveLeave!: () => void;
+    const leavePromise = new Promise<void>((resolve) => {
+      resolveLeave = resolve;
+    });
+
+    const resultPromise = runBestEffortRoomLeave({
+      roomId: "room_1",
+      leaveRemote: () => leavePromise.then(() => {
+        events.push("remote-resolved");
+      }),
+      completeLocalExit: () => {
+        events.push("local-exit");
+      },
+      onRemoteSettled: (outcome) => {
+        events.push(`settled:${outcome.remoteStatus}`);
+      },
+      remoteWaitMs: 10
+    });
+
+    const outcome = await resultPromise;
+    expect(outcome).toEqual({ remoteStatus: "pending", remoteError: null });
+    expect(events).toEqual(["local-exit"]);
+
+    resolveLeave();
+    await vi.waitFor(() => {
+      expect(events).toEqual(["local-exit", "remote-resolved", "settled:confirmed"]);
+    });
+  });
+});
+
+describe("resolvePlaybackMutationPreflight", () => {
+  const basePlayback = {
+    status: "playing" as const,
+    currentTrackId: "track_1",
+    currentQueueItemId: "queue_1",
+    playbackAssetId: "asset_1",
+    startAt: "2026-07-22T00:00:00.000Z",
+    startedAt: "2026-07-22T00:00:00.000Z",
+    sourceSessionId: "session_1",
+    sourcePeerId: "peer_1",
+    sourceTrackId: "track_1",
+    positionMs: 0,
+    queueVersion: 1,
+    playbackRevision: 10,
+    mediaEpoch: 1,
+    playbackMode: "sequence" as const
+  };
+
+  it("skips timeline-pinned nextTrack when the room has already moved on or looped", () => {
+    expect(
+      resolvePlaybackMutationPreflight({
+        expectedVersion: 10,
+        latestPlayback: {
+          ...basePlayback,
+          currentTrackId: "track_2",
+          currentQueueItemId: "queue_2",
+          playbackRevision: 11
+        },
+        retryTarget: basePlayback,
+        options: { requireSameTimelineAnchor: true }
+      })
+    ).toEqual({ action: "skip" });
+
+    expect(
+      resolvePlaybackMutationPreflight({
+        expectedVersion: 10,
+        latestPlayback: {
+          ...basePlayback,
+          currentQueueItemId: "queue_2",
+          playbackRevision: 11
+        },
+        retryTarget: basePlayback,
+        options: { requireSameTimelineAnchor: true }
+      })
+    ).toEqual({ action: "skip" });
+
+    expect(
+      resolvePlaybackMutationPreflight({
+        expectedVersion: 10,
+        latestPlayback: {
+          ...basePlayback,
+          status: "paused",
+          playbackRevision: 11
+        },
+        retryTarget: basePlayback,
+        options: { requireSameTimelineAnchor: true }
+      })
+    ).toEqual({ action: "skip" });
+
+    expect(
+      resolvePlaybackMutationPreflight({
+        expectedVersion: 10,
+        latestPlayback: {
+          ...basePlayback,
+          startAt: "2026-07-22T00:03:00.000Z",
+          startedAt: "2026-07-22T00:03:00.000Z",
+          playbackRevision: 11
+        },
+        retryTarget: basePlayback,
+        options: { requireSameTimelineAnchor: true }
+      })
+    ).toEqual({ action: "skip" });
+  });
+
+  it("preserves caller expectedVersion for timeline-pinned mutations on the same anchor", () => {
+    expect(
+      resolvePlaybackMutationPreflight({
+        expectedVersion: 10,
+        latestPlayback: {
+          ...basePlayback,
+          playbackRevision: 12
+        },
+        retryTarget: basePlayback,
+        options: { requireSameTimelineAnchor: true }
+      })
+    ).toEqual({ action: "proceed", expectedVersion: 10 });
+  });
+
+  it("preserves expectedVersion when preserveExpectedVersion is set for optimistic pause/seek", () => {
+    expect(
+      resolvePlaybackMutationPreflight({
+        expectedVersion: 501,
+        latestPlayback: {
+          ...basePlayback,
+          status: "paused",
+          startAt: null,
+          startedAt: null,
+          playbackRevision: 502
+        },
+        retryTarget: basePlayback,
+        options: { preserveExpectedVersion: true }
+      })
+    ).toEqual({ action: "proceed", expectedVersion: 501 });
+  });
+
+  it("upgrades expectedVersion to latest playbackRevision for non-pinned mutations", () => {
+    expect(
+      resolvePlaybackMutationPreflight({
+        expectedVersion: 10,
+        latestPlayback: {
+          ...basePlayback,
+          currentTrackId: "track_2",
+          currentQueueItemId: "queue_2",
+          playbackRevision: 12
+        },
+        retryTarget: basePlayback
+      })
+    ).toEqual({ action: "proceed", expectedVersion: 12 });
   });
 });

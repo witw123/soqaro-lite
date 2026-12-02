@@ -1,9 +1,10 @@
-"use client";
+﻿"use client";
 
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Playlist } from "@soqaro/shared";
 import { soqaroApi, playlistsChangedEventName } from "@/lib/network/soqaro-api";
+import { isLocalPlaylistMirror } from "./local-playlist-database";
 
 export function useNetworkPlaylists(userId: string | null | undefined, enabled = true) {
   const queryClient = useQueryClient();
@@ -12,7 +13,8 @@ export function useNetworkPlaylists(userId: string | null | undefined, enabled =
   const query = useQuery<Playlist[]>({
     queryKey: ["network-playlists", userKey],
     queryFn: async ({ signal }) => {
-      return soqaroApi.listMyPlaylists(signal);
+      const all = await soqaroApi.listMyPlaylists(signal);
+      return all.filter((playlist) => !isLocalPlaylistMirror(playlist));
     },
     enabled: Boolean(userId) && enabled,
     staleTime: 30 * 1000

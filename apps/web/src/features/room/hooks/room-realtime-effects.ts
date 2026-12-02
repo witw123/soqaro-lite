@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import {
   useCallback,
@@ -9,14 +9,18 @@ import {
 import type { AuthSession, RoomSnapshot } from "@soqaro/shared";
 import type { RoomSocket } from "@/lib/network/ws-client";
 import type { RoomSnapshotResyncReason } from "@/features/room/room-snapshot-resync";
-import type { RoomRecoveryMode } from "./room-runtime-types";
+import { getRoomPlaybackClockNowMs } from "@/features/playback/room-playback-clock";
 import {
+  isSoloRoomPlaybackOverdue,
   resolvePresenceRepairAction,
   resolveRoomRealtimeSnapshotInputs,
-  resolveRoomSnapshotWatchdogAction
+  resolveRoomSnapshotWatchdogAction,
+  shouldResubscribeAfterPresenceOutcome
 } from "./room-realtime-policy";
 
 const presenceHeartbeatIntervalMs = 10_000;
+const presenceAckTimeoutMs = 15_000;
+const presenceResubscribeCooldownMs = 10_000;
 export function useRoomRealtimeConnectionEffects(input: {
   roomSnapshot: RoomSnapshot | null;
   initialRoomId: string | null;
@@ -28,14 +32,8 @@ export function useRoomRealtimeConnectionEffects(input: {
   peerId: string;
   socketRef: MutableRefObject<RoomSocket | null>;
   isNavigatingRoomExit: boolean;
-  uploadedTrackIds: string[];
   lastRealtimeRoomEventAtRef: MutableRefObject<number>;
-  lastSubscribeAckAtRef: MutableRefObject<number | null>;
-  recoveryGenerationRef: MutableRefObject<number | null>;
-  recoveryModeRef: MutableRefObject<RoomRecoveryMode>;
   resubscribeRoomRef: MutableRefObject<(() => void) | null>;
-  meshRef: MutableRefObject<{ restartPeer: (peerId: string) => Promise<unknown> } | null>;
-  socketDisconnectGraceUntilRef: MutableRefObject<number | null>;
   requestRoomSnapshotResync: (
     reason: RoomSnapshotResyncReason,
     roomId?: string | null
@@ -52,9 +50,9 @@ export function useRoomRealtimeConnectionEffects(input: {
     lastRealtimeRoomEventAtRef,
     peerId,
     requestRoomSnapshotResync,
+    resubscribeRoomRef,
     roomSnapshot,
-    socketRef,
-    uploadedTrackIds
+    socketRef
   } = input;
   const {
     hasLocalMemberPresence,
@@ -65,20 +63,30 @@ export function useRoomRealtimeConnectionEffects(input: {
     snapshotRoomId
   } = resolveRoomRealtimeSnapshotInputs({
     roomSnapshot,
-    activeSessionId: activeSession?.userId,
-    fallbackUploadedTrackIds: uploadedTrackIds
+    activeSessionId: activeSession?.userId
   });
   const presenceIntervalRef = useRef<number | null>(null);
+  const presenceAckTimerRef = useRef<number | null>(null);
+  const presenceSequenceRef = useRef(0);
+  const lastPresenceResubscribeAtRef = useRef<number | null>(null);
   const roomSnapshotWatchdogIntervalRef = useRef<number | null>(null);
   const presenceRepairKeyRef = useRef<string | null>(null);
   const initialRoomSnapshotResyncKeyRef = useRef<string | null>(null);
 
+  const clearPresenceAckTimer = useCallback(() => {
+    if (presenceAckTimerRef.current !== null) {
+      window.clearTimeout(presenceAckTimerRef.current);
+      presenceAckTimerRef.current = null;
+    }
+  }, []);
+
   const stopPresenceHeartbeat = useCallback(() => {
+    clearPresenceAckTimer();
     if (presenceIntervalRef.current !== null) {
       window.clearInterval(presenceIntervalRef.current);
       presenceIntervalRef.current = null;
     }
-  }, []);
+  }, [clearPresenceAckTimer]);
 
   const stopRoomSnapshotWatchdog = useCallback(() => {
     if (roomSnapshotWatchdogIntervalRef.current !== null) {
@@ -87,6 +95,28 @@ export function useRoomRealtimeConnectionEffects(input: {
     }
   }, []);
 
+  const triggerPresenceResubscribe = useCallback(
+    (timedOut: boolean, ack?: { ok?: boolean; reason?: string } | null) => {
+      const nowMs = Date.now();
+      const socket = socketRef.current;
+      if (
+        !shouldResubscribeAfterPresenceOutcome({
+          timedOut,
+          ack,
+          socketConnected: !!socket?.connected,
+          lastResubscribeAtMs: lastPresenceResubscribeAtRef.current,
+          nowMs,
+          cooldownMs: presenceResubscribeCooldownMs
+        })
+      ) {
+        return;
+      }
+      lastPresenceResubscribeAtRef.current = nowMs;
+      resubscribeRoomRef.current?.();
+    },
+    [resubscribeRoomRef, socketRef]
+  );
+
   const emitPresence = useCallback(() => {
     const currentSession = activeSessionRef.current;
     const currentRoomId = currentRoomRef.current?.room.id;
@@ -94,16 +124,52 @@ export function useRoomRealtimeConnectionEffects(input: {
       return;
     }
 
-    socketRef.current?.emit("room.presence", {
-      roomId: currentRoomId,
-      sessionId: currentSession.userId,
-      peerId
-    });
-  }, [activeSessionRef, currentRoomRef, peerId, socketRef]);
+    const socket = socketRef.current;
+    if (!socket) {
+      return;
+    }
+    if (socket.connected === false && typeof socket.connect === "function") {
+      socket.connect();
+      return;
+    }
+
+    clearPresenceAckTimer();
+    const sequence = ++presenceSequenceRef.current;
+    presenceAckTimerRef.current = window.setTimeout(() => {
+      presenceAckTimerRef.current = null;
+      if (presenceSequenceRef.current !== sequence) {
+        return;
+      }
+      triggerPresenceResubscribe(true);
+    }, presenceAckTimeoutMs);
+
+    socket.emit(
+      "room.presence",
+      {
+        roomId: currentRoomId,
+        sessionId: currentSession.userId,
+        peerId
+      },
+      (ack?: { ok?: boolean; reason?: string }) => {
+        if (presenceSequenceRef.current !== sequence) {
+          return;
+        }
+        clearPresenceAckTimer();
+        triggerPresenceResubscribe(false, ack ?? null);
+      }
+    );
+  }, [
+    activeSessionRef,
+    clearPresenceAckTimer,
+    currentRoomRef,
+    peerId,
+    socketRef,
+    triggerPresenceResubscribe
+  ]);
 
   const startPresenceHeartbeat = useCallback(() => {
-    emitPresence();
     stopPresenceHeartbeat();
+    emitPresence();
     presenceIntervalRef.current = window.setInterval(
       emitPresence,
       presenceHeartbeatIntervalMs
@@ -144,13 +210,16 @@ export function useRoomRealtimeConnectionEffects(input: {
     stopPresenceHeartbeat
   ]);
 
+  const snapshotPlaybackStatus = roomSnapshot?.room.playback.status ?? null;
+
   useEffect(() => {
+    const shouldWatchdogRun = snapshotMembersCount > 1 || snapshotPlaybackStatus === "playing";
     if (
       !snapshotRoomId ||
       !hydrated ||
       !activeSession?.userId ||
       isNavigatingRoomExit ||
-      snapshotMembersCount <= 1
+      !shouldWatchdogRun
     ) {
       stopRoomSnapshotWatchdog();
       return;
@@ -159,6 +228,15 @@ export function useRoomRealtimeConnectionEffects(input: {
     lastRealtimeRoomEventAtRef.current = Date.now();
     stopRoomSnapshotWatchdog();
     roomSnapshotWatchdogIntervalRef.current = window.setInterval(() => {
+      if (
+        snapshotMembersCount <= 1 &&
+        !isSoloRoomPlaybackOverdue({
+          roomSnapshot: currentRoomRef.current,
+          nowMs: getRoomPlaybackClockNowMs()
+        })
+      ) {
+        return;
+      }
       const activeRoomId = activeRouteRoomIdRef.current;
       const socket = socketRef.current;
       const watchdogAction = resolveRoomSnapshotWatchdogAction({
@@ -179,11 +257,13 @@ export function useRoomRealtimeConnectionEffects(input: {
   }, [
     activeRouteRoomIdRef,
     activeSession?.userId,
+    currentRoomRef,
     hydrated,
     isNavigatingRoomExit,
     lastRealtimeRoomEventAtRef,
     requestRoomSnapshotResync,
     snapshotMembersCount,
+    snapshotPlaybackStatus,
     snapshotRoomId,
     socketRef,
     stopRoomSnapshotWatchdog

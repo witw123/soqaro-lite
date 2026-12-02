@@ -214,4 +214,26 @@ describe("BottomPlayer source", () => {
     expect(immersiveSource).toContain("roomId={roomId}");
     expect(queueSource).toContain("roomId?: string | null;");
   });
+
+  it("keeps the queue drawer open during batch confirmation and wires atomic batch removal", () => {
+    const queueSource = readFileSync(new URL("./PlayerQueueDrawer.tsx", import.meta.url), "utf8");
+    const appPlayerSource = readFileSync(new URL("./AppPersistentPlayer.tsx", import.meta.url), "utf8");
+
+    expect(queueSource).toContain("onBatchRemoveConfirmOpenChange={setIsConfirmDialogOpen}");
+    expect(queueSource).toContain("shouldDismissQueueDrawerOnPointerDown");
+    expect(queueSource).toContain("useBackHandler(() => setIsOpen(false), isOpen && !isConfirmDialogOpen)");
+    expect(queueSource).toContain("await executeQueueBatchRemoval");
+    expect(appPlayerSource).toContain("onRemoveQueueItems={player.onRemoveQueueItems}");
+  });
+
+  it("restricts player audio quality adjustment to NetEase and QQ Music tracks", () => {
+    const playerSource = readFileSync(new URL("./BottomPlayer.tsx", import.meta.url), "utf8");
+    const layoutSource = readFileSync(new URL("./bottom-player-layout.tsx", import.meta.url), "utf8");
+    const immersiveSource = readFileSync(new URL("./ImmersivePlayerOverlay.tsx", import.meta.url), "utf8");
+
+    expect(playerSource).toContain("canAdjustAudioQuality={canAdjustAudioQualityForTrack(currentTrack)}");
+    expect(layoutSource).toContain("canAdjust = true");
+    expect(layoutSource).toContain("disabled={!canAdjust}");
+    expect(immersiveSource).toContain("canAdjust={canAdjustAudioQualityForTrack(currentTrack)}");
+  });
 });

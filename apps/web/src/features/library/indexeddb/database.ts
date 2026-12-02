@@ -21,6 +21,9 @@ export type CachedLibraryTrackRecord = {
   romanizedLyrics?: string | null;
   provider?: "netease" | "qqmusic" | "bilibili" | "alist" | "local_upload";
   providerTrackId?: string | null;
+  audioQuality?: "standard" | "high" | "exhigh" | "lossless" | "hires" | null;
+  bitrate?: number | null;
+  codec?: string | null;
   mimeType: string;
   durationMs: number;
   sizeBytes: number;
@@ -127,6 +130,9 @@ export type LocalPlaylistTrackRecord = {
   artist: string;
   album: string | null;
   durationMs: number;
+  bitrate?: number | null;
+  codec?: string | null;
+  audioQuality?: "standard" | "high" | "exhigh" | "lossless" | "hires" | null;
   mimeType: string;
   sizeBytes: number;
   artworkUrl: string | null;
@@ -419,6 +425,10 @@ export class SoqaroDatabase extends Dexie {
       recommendationEvents: "&id, userId, candidateKey, artistKey, occurredAt, [userId+occurredAt]"
     });
     this.version(21).stores({ recommendationEvents: null });
+    this.version(22).stores({
+      cachedTrackLibraryMetadata:
+        "&fileHash, cachedAt, [provider+providerTrackId], *sourceTrackIds, *sourceRoomIds"
+    });
   }
 }
 export const soqaroDatabase = new SoqaroDatabase();

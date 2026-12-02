@@ -26,26 +26,38 @@ const emptyEmbeddedAudioMetadata: EmbeddedAudioMetadata = {
   lyrics: null
 };
 
-export async function readEmbeddedAudioMetadata(file: Blob): Promise<EmbeddedAudioMetadata> {
-  try {
-    const { parseBlob, selectCover } = await import("music-metadata");
-    const metadata = await parseBlob(file, { duration: true, skipCovers: false });
-    const cover = selectCover(metadata.common.picture);
+const metadataCache = new WeakMap<Blob, Promise<EmbeddedAudioMetadata>>();
 
-    return {
-      title: normalizeText(metadata.common.title),
-      artist: normalizeText(metadata.common.artist)
-        ?? normalizeText(metadata.common.artists?.join(" / ")),
-      album: normalizeText(metadata.common.album),
-      durationMs: toDurationMs(metadata.format.duration),
-      bitrate: toBitrate(metadata.format.bitrate),
-      codec: normalizeText(metadata.format.codec),
-      artworkUrl: await pictureToDataUrl(cover),
-      lyrics: readLyrics(metadata.common.lyrics)
-    };
-  } catch {
-    return emptyEmbeddedAudioMetadata;
+export async function readEmbeddedAudioMetadata(file: Blob): Promise<EmbeddedAudioMetadata> {
+  const cached = metadataCache.get(file);
+  if (cached) {
+    return cached;
   }
+
+  const task = (async (): Promise<EmbeddedAudioMetadata> => {
+    try {
+      const { parseBlob, selectCover } = await import("music-metadata");
+      const metadata = await parseBlob(file, { duration: true, skipCovers: false });
+      const cover = selectCover(metadata.common.picture);
+
+      return {
+        title: normalizeText(metadata.common.title),
+        artist: normalizeText(metadata.common.artist)
+          ?? normalizeText(metadata.common.artists?.join(" / ")),
+        album: normalizeText(metadata.common.album),
+        durationMs: toDurationMs(metadata.format.duration),
+        bitrate: toBitrate(metadata.format.bitrate),
+        codec: normalizeText(metadata.format.codec),
+        artworkUrl: await pictureToDataUrl(cover),
+        lyrics: readLyrics(metadata.common.lyrics)
+      };
+    } catch {
+      return emptyEmbeddedAudioMetadata;
+    }
+  })();
+
+  metadataCache.set(file, task);
+  return task;
 }
 
 /** Prefer a cover embedded in a downloaded audio file over a remote URL. */
@@ -94,9 +106,11 @@ function toDurationMs(value: number | undefined) {
 }
 
 function toBitrate(value: number | undefined) {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 10_000_000
-    ? Math.round(value)
-    : null;
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+  const rounded = Math.round(value);
+  return rounded > 0 && rounded <= 10_000_000 ? rounded : null;
 }
 
 function readLyrics(tags: ILyricsTag[] | undefined) {
@@ -131,9 +145,13 @@ async function pictureToDataUrl(picture: IPicture | null) {
   }
 
   const mimeType = normalizePictureMimeType(picture.format);
-  const rawDataUrl = `data:${mimeType};base64,${bytesToBase64(picture.data)}`;
-  if (rawDataUrl.length <= maxArtworkDataUrlLength) {
-    return rawDataUrl;
+  const estimatedRawDataUrlLength =
+    Math.ceil(picture.data.byteLength / 3) * 4 + mimeType.length + 13;
+  if (estimatedRawDataUrlLength <= maxArtworkDataUrlLength) {
+    const rawDataUrl = `data:${mimeType};base64,${bytesToBase64(picture.data)}`;
+    if (rawDataUrl.length <= maxArtworkDataUrlLength) {
+      return rawDataUrl;
+    }
   }
 
   if (
@@ -170,11 +188,16 @@ async function pictureToDataUrl(picture: IPicture | null) {
       context.fillStyle = "#ffffff";
       context.fillRect(0, 0, width, height);
       context.drawImage(image, 0, 0, width, height);
-      for (const quality of artworkQualities) {
-        const dataUrl = canvas.toDataURL("image/jpeg", quality);
-        if (dataUrl.length <= maxArtworkDataUrlLength) {
-          return dataUrl;
+      try {
+        for (const quality of artworkQualities) {
+          const dataUrl = canvas.toDataURL("image/jpeg", quality);
+          if (dataUrl.length <= maxArtworkDataUrlLength) {
+            return dataUrl;
+          }
         }
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
       }
     }
   } catch {

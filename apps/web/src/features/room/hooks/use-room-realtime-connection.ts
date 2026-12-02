@@ -5,14 +5,14 @@ import { useRoomRealtimeConnectionEffects } from "./room-realtime-effects";
 export {
   buildRoomSubscribePayload,
   createRoomRealtimeEventGate,
-  isSocketDisconnectGraceActive,
+  isSoloRoomPlaybackOverdue,
   resolvePresenceRepairAction,
   resolveRoomRealtimeSnapshotInputs,
   resolveRoomSnapshotWatchdogAction,
   shouldAcceptIncomingPeerSignal,
   shouldExitRoomOnSnapshotMissing,
-  shouldResyncSnapshotForPlaybackPatch,
-  shouldSuppressPlaybackWatchdogEscalation
+  shouldResubscribeAfterPresenceOutcome,
+  shouldResyncSnapshotForPlaybackPatch
 } from "./room-realtime-policy";
 export {
   createRoomRealtimeRuntime,

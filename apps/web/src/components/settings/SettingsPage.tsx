@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
 import type { PersonalizationExclusion, PlaybackMode } from "@soqaro/shared";
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   Globe,
@@ -29,16 +30,22 @@ import { useSessionIdentity } from "@/features/session/use-session-identity";
 import { buildWorkspaceAuthHref } from "@/lib/domain/client-shell";
 import { soqaroApi } from "@/lib/network/soqaro-api";
 import { personalizationChangedEvent } from "@/features/personalization/use-personalization-reporter";
+import { clearLocalStoredProfile } from "@/features/personalization/local-personalization-store";
 import {
   getDefaultAppSettings,
   normalizeCustomLayoutSettings,
   resetAppSettings,
+  themePreferences,
   updateAppSettings,
   useAppSettings,
   type AudioQualityPreference,
-  type PlayerStyle,
-  type ThemePreference
+  type PlayerStyle
 } from "@/features/settings/settings-store";
+import {
+  getThemeLabel,
+  THEME_PROFILES
+} from "@/features/settings/theme-profiles";
+import { ThemeAwareNavIcon, ThemeAwareRoomTypeGlyph } from "@/components/icons/ThemeIcons";
 import {
   queryNotificationPermissionState,
   requestNotificationPermission,
@@ -73,30 +80,6 @@ const playbackModeLabels: Record<PlaybackMode, string> = {
   sequence: "列表循环",
   shuffle: "随机播放",
   single: "单曲循环"
-};
-
-const themeLabels: Record<ThemePreference, string> = {
-  system: "跟随系统",
-  dark: "深色",
-  light: "浅色",
-  "sage-dark": "灰绿深色",
-  "sage-light": "灰绿浅色",
-  obsidian: "石墨黑",
-  "midnight-dark": "深蓝",
-  "midnight-light": "浅蓝",
-  paper: "暖白"
-};
-
-const themePreviewColors: Record<ThemePreference, { bg: string; accent: string; border: string }> = {
-  system: { bg: "#1f2428", accent: "#007aff", border: "#3b424a" },
-  dark: { bg: "#0d0f12", accent: "#007aff", border: "#252b36" },
-  light: { bg: "#f6f7f8", accent: "#006ee6", border: "#d5dbe3" },
-  "sage-dark": { bg: "#141716", accent: "#528570", border: "#2a332f" },
-  "sage-light": { bg: "#f2f5f3", accent: "#3d6d5a", border: "#d5ddd7" },
-  obsidian: { bg: "#090a0c", accent: "#fa233b", border: "#282c37" },
-  "midnight-dark": { bg: "#0a0f18", accent: "#38bdf8", border: "#1f3047" },
-  "midnight-light": { bg: "#eef3f9", accent: "#0284c7", border: "#d1deed" },
-  paper: { bg: "#f5f2eb", accent: "#b45309", border: "#e4ddd3" }
 };
 
 const playerStyleLabels: Record<PlayerStyle, string> = {
@@ -185,6 +168,7 @@ export function SettingsPage() {
     description: string;
     confirmLabel: string;
     destructive?: boolean;
+    hideCancel?: boolean;
     onConfirm: () => void | Promise<void>;
   } | null>(null);
 
@@ -261,7 +245,10 @@ export function SettingsPage() {
       onConfirm: async () => {
         try {
           await soqaroApi.clearPersonalizationProfile();
-          setStatusMessage("听歌画像已重置");
+          clearLocalStoredProfile(activeSession?.userId);
+          setStatusMessage("已重置听歌画像");
+          void queryClient.invalidateQueries({ queryKey: ["personalization"] });
+          window.dispatchEvent(new Event(personalizationChangedEvent));
         } catch (error) {
           setStatusMessage(error instanceof Error ? error.message : "听歌画像重置失败。");
         } finally {
@@ -269,7 +256,7 @@ export function SettingsPage() {
         }
       }
     });
-  }, []);
+  }, [activeSession?.userId, queryClient]);
 
   const handleLogout = useCallback(async () => {
     try {
@@ -291,33 +278,138 @@ export function SettingsPage() {
       categoryId: "appearance",
       sectionTitle: "主题与色彩风格",
       label: "主题风格",
-      description: "选择应用的外观配色方案，包含高对比度护眼色彩与声学调色预设。",
-      keywords: ["主题", "颜色", "色彩", "深色", "浅色", "系统", "灰绿", "石墨", "深蓝", "浅蓝", "暖白", "theme", "dark", "light", "sage", "obsidian", "midnight", "paper"],
+      description: "选择全局配色与图标工艺风格。",
+      keywords: ["主题", "颜色", "色彩", "背景", "图标", "深色", "深空灰", "浅色", "日间白", "系统", "灰绿", "石墨", "黑曜", "深蓝", "午夜", "浅蓝", "晴空", "暖白", "素笺", "theme", "dark", "light", "sage", "obsidian", "midnight", "paper"],
       render: () => (
-        <SettingRow key="theme" label="主题风格" description="选择应用的外观配色方案，包含高对比度护眼色彩与声学调色预设。" stacked>
-          <div aria-label="主题预设" className="grid grid-cols-2 sm:grid-cols-3 gap-2 w-full" role="group">
-            {(Object.entries(themeLabels) as Array<[ThemePreference, string]>).map(([themeKey, label]) => {
+        <SettingRow key="theme" label="主题风格" description="选择全局配色与图标工艺风格。" stacked>
+          <div aria-label="主题预设" className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 w-full" role="group">
+            {themePreferences.map((themeKey) => {
               const isSelected = settings.theme === themeKey;
-              const preview = themePreviewColors[themeKey];
+              const isSystem = themeKey === "system";
+              const profile = THEME_PROFILES[isSystem ? "dark" : themeKey];
+              const lightProfile = THEME_PROFILES.light;
+              const preview = profile.preview;
+              const label = getThemeLabel(themeKey);
+
               return (
                 <button
                   key={themeKey}
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => patchSettings({ theme: themeKey })}
-                  className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition-all duration-150 border cursor-pointer ${
+                  className={`group flex flex-col rounded-lg p-2 text-left transition-colors duration-[250ms] ease-out border-[0.5px] cursor-pointer ${
                     isSelected
-                      ? "border-accent bg-surface-elevated text-foreground shadow-xs font-semibold"
-                      : "border-surface-border/80 bg-surface/40 text-foreground-muted hover:border-surface-border hover:bg-surface-hover/40 hover:text-foreground"
+                      ? "border-accent bg-surface-elevated text-foreground ring-1 ring-accent"
+                      : "border-surface-border bg-surface text-foreground-muted hover:bg-surface-hover hover:text-foreground"
                   }`}
                 >
-                  <span
-                    className="w-3.5 h-3.5 rounded-full shrink-0 border flex items-center justify-center"
-                    style={{ backgroundColor: preview.bg, borderColor: preview.border }}
+                  <div
+                    aria-hidden="true"
+                    data-icon-pack={profile.iconPack}
+                    className="relative h-16 w-full overflow-hidden rounded-[5px] p-1.5 flex flex-col justify-between"
+                    style={{
+                      backgroundColor: preview.bg,
+                      ...(isSystem
+                        ? {
+                            backgroundImage: "linear-gradient(135deg, #fcfcfd 49.5%, #111113 50.5%)",
+                            backgroundSize: "100% 100%"
+                          }
+                        : {}),
+                      border: `0.5px solid ${preview.border}`,
+                      "--preview-accent": preview.accent
+                    } as CSSProperties}
                   >
-                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: preview.accent }} />
-                  </span>
-                  <span className="truncate">{label}</span>
+                    <div className="flex items-center justify-between gap-1">
+                      <div
+                        className="flex items-center gap-1 px-1 py-0.5"
+                        style={{
+                          borderRadius: preview.badgeRadius,
+                          backgroundColor: isSystem ? "#ffffff" : preview.card,
+                          border: `0.5px solid ${isSystem ? lightProfile.preview.border : preview.border}`,
+                          color: isSystem ? lightProfile.preview.fg : preview.fg
+                        }}
+                      >
+                        <ThemeAwareNavIcon name="home" size={9} />
+                        <ThemeAwareNavIcon name="discover" size={9} />
+                        <ThemeAwareNavIcon name="playlist" size={9} />
+                      </div>
+                      <span
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5"
+                        style={{
+                          borderRadius: preview.badgeRadius,
+                          backgroundColor: preview.accent,
+                          color: "#ffffff"
+                        }}
+                      >
+                        <ThemeAwareRoomTypeGlyph roomType="request" className="!h-2.5 !w-2.5" />
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1">
+                      <div
+                        className="p-1 space-y-1"
+                        style={{
+                          borderRadius: preview.frameRadius,
+                          backgroundColor: isSystem ? lightProfile.preview.card : preview.card,
+                          border: `0.5px solid ${isSystem ? lightProfile.preview.border : preview.border}`
+                        }}
+                      >
+                        <div
+                          className="h-2.5 w-full flex items-center justify-between px-1"
+                          style={{
+                            borderRadius: preview.badgeRadius,
+                            backgroundColor: isSystem ? lightProfile.preview.stage : preview.stage,
+                            color: isSystem ? lightProfile.preview.fg : preview.fg
+                          }}
+                        >
+                          <ThemeAwareRoomTypeGlyph roomType="interactive" className="!h-2 !w-2" />
+                          <span className="h-1 w-1 rounded-full" style={{ backgroundColor: "var(--green-9)" }} />
+                        </div>
+                        <div
+                          className="h-1 w-4/5 rounded-full"
+                          style={{
+                            backgroundColor: isSystem ? lightProfile.preview.fg : preview.fg,
+                            opacity: 0.72
+                          }}
+                        />
+                      </div>
+                      <div
+                        className="p-1 space-y-1"
+                        style={{
+                          borderRadius: preview.frameRadius,
+                          backgroundColor: preview.card,
+                          border: `0.5px solid ${preview.border}`
+                        }}
+                      >
+                        <div
+                          className="h-2.5 w-full flex items-center justify-between px-1"
+                          style={{
+                            borderRadius: preview.badgeRadius,
+                            backgroundColor: preview.stage,
+                            color: preview.fg
+                          }}
+                        >
+                          <ThemeAwareRoomTypeGlyph roomType="radio" className="!h-2 !w-2" />
+                          <span className="h-1 w-1 rounded-full" style={{ backgroundColor: preview.accent }} />
+                        </div>
+                        <div
+                          className="h-1 w-3/4 rounded-full"
+                          style={{
+                            backgroundColor: preview.fg,
+                            opacity: 0.72
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-2 flex w-full items-center justify-between gap-1.5 px-0.5">
+                    <span className={`truncate text-xs ${isSelected ? "font-semibold text-foreground" : "font-medium"}`}>
+                      {label}
+                    </span>
+                    {isSelected ? (
+                      <Check aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-accent" />
+                    ) : null}
+                  </div>
                 </button>
               );
             })}
@@ -651,10 +743,10 @@ export function SettingsPage() {
       categoryId: "playback",
       sectionTitle: "音频与控制偏好",
       label: "首选音质",
-      description: "解析并播放平台歌曲时的音质偏好；无权限或曲目缺少高规格时自动平滑回退。",
+      description: "仅支持调整网易云音乐与 QQ 音乐接口下载音质；无权限或曲目缺少高规格时自动回退。",
       keywords: ["音质", "比特率", "无损", "flac", "hires", "128k", "320k", "audio quality"],
       render: () => (
-        <SettingRow key="preferredAudioQuality" label="首选音质" description="解析并播放平台歌曲时的音质偏好；无权限或曲目缺少高规格时自动平滑回退。">
+        <SettingRow key="preferredAudioQuality" label="首选音质" description="仅支持调整网易云音乐与 QQ 音乐接口下载音质；无权限或曲目缺少高规格时自动回退。">
           <select
             aria-label="首选音质"
             className="h-8 min-w-40 rounded-md border border-surface-border bg-surface px-2.5 text-xs text-foreground outline-none focus:border-accent"
@@ -795,7 +887,14 @@ export function SettingsPage() {
               if (checked) {
                 const status = await checkAnyProviderAccountBound();
                 if (!status.bound) {
-                  window.alert("开启缓存播放必须先绑定网易云音乐或 QQ 音乐账号。请前往「我的页 → 平台账号」完成绑定。");
+                  setConfirmAction({
+                    title: "未绑定平台账号",
+                    description: "开启缓存播放必须先绑定网易云音乐或 QQ 音乐账号。请前往「我的页 → 平台账号」完成绑定。",
+                    confirmLabel: "知道了",
+                    hideCancel: true,
+                    destructive: false,
+                    onConfirm: () => setConfirmAction(null)
+                  });
                   return;
                 }
                 patchSettings({
@@ -1251,7 +1350,7 @@ export function SettingsPage() {
             type="button"
           >
             <span>全部结果</span>
-            <span className="rounded-full bg-surface-hover px-1.5 py-0.2 text-xs tabular-nums font-mono">
+            <span className="rounded-full bg-surface-hover px-1.5 py-0.5 text-xs tabular-nums font-mono">
               {matchingItems.length}
             </span>
           </button>
@@ -1285,7 +1384,7 @@ export function SettingsPage() {
               <cat.icon className="h-3.5 w-3.5" />
               <span>{cat.label}</span>
               {isSearching ? (
-                <span className="rounded-full bg-surface-hover px-1.5 py-0.2 text-xs tabular-nums font-mono">
+                <span className="rounded-full bg-surface-hover px-1.5 py-0.5 text-xs tabular-nums font-mono">
                   {matchCount}
                 </span>
               ) : null}
@@ -1300,7 +1399,7 @@ export function SettingsPage() {
         <aside className="hidden w-52 shrink-0 md:block lg:w-56 md:sticky md:top-6">
           <nav
             aria-label="设置分类"
-            className="rounded-xl border border-surface-border bg-surface/30 p-2 space-y-1 backdrop-blur-xs"
+            className="rounded-xl border border-surface-border bg-surface/30 p-2 space-y-1"
           >
             {isSearching ? (
               <div className="mb-2 border-b border-surface-border/60 pb-2">
@@ -1367,7 +1466,7 @@ export function SettingsPage() {
         <section className="min-w-0 flex-1 space-y-6">
           {/* 搜索提示条 */}
           {isSearching ? (
-            <div className="flex items-center justify-between rounded-lg border border-surface-border/70 bg-surface/40 px-3.5 py-2 text-xs text-foreground-muted backdrop-blur-xs">
+            <div className="flex items-center justify-between rounded-lg border border-surface-border/70 bg-surface/40 px-3.5 py-2 text-xs text-foreground-muted">
               <div>
                 <span>搜索 </span>
                 <strong className="text-foreground">“{searchQuery}”</strong>
@@ -1395,7 +1494,7 @@ export function SettingsPage() {
 
           {/* 无匹配空状态 */}
           {isSearching && displayedItems.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-surface-border bg-surface/30 px-4 py-12 text-center backdrop-blur-xs">
+            <div className="flex flex-col items-center justify-center rounded-xl border border-surface-border bg-surface/30 px-4 py-12 text-center">
               <Search size={32} className="mb-3 text-foreground-muted/40" />
               <p className="text-sm font-medium text-foreground">未找到匹配的设置项</p>
               <p className="mt-1 text-xs text-foreground-muted">
@@ -1494,6 +1593,7 @@ export function SettingsPage() {
           description={confirmAction.description}
           confirmLabel={confirmAction.confirmLabel}
           destructive={confirmAction.destructive}
+          hideCancel={confirmAction.hideCancel}
           onCancel={() => setConfirmAction(null)}
           onConfirm={() => void confirmAction.onConfirm()}
         />

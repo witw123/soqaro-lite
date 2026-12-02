@@ -1,17 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for Soqaro Lite desktop application",
+  "description": "Default capability for Soqaro desktop application",
   "windows": ["main", "lyrics"],
   "remote": {
     "urls": [
-      "http://localhost:*",
-      "http://localhost:*/*"
+      "https://soqaro.witw.top",
+      "https://soqaro.witw.top/*"
     ]
   },
   "permissions": [
     "core:default",
-    "sql:default",
     "shell:default",
     "shell:allow-open",
     "notification:default",

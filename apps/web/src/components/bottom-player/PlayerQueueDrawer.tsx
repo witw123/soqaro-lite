@@ -9,6 +9,13 @@ import { useBackHandler } from "@/lib/desktop/use-back-handler";
 import { getArtworkSourceUrl } from "./artwork-colors";
 import { TrackDistributionBadge } from "@/components/room/TrackDistributionBadge";
 import { findScrollableContainer, useDragAutoScroll } from "@/features/room/hooks/use-drag-auto-scroll";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { TrackQualityTag } from "@/components/ui/TrackQualityTag";
+import {
+  executeQueueBatchRemoval,
+  pruneSelectedQueueItemIds,
+  shouldDismissQueueDrawerOnPointerDown
+} from "./queue-batch-utils";
 
 export type PlayerQueueListProps = {
   roomId?: string | null;
@@ -26,13 +33,14 @@ export type PlayerQueueListProps = {
   onRemoveQueueItem: (queueItemId: string) => Promise<void>;
   onRemoveQueueItems?: (queueItemIds: string[]) => Promise<void>;
   onReorderQueue: (queueItemIds: string[]) => Promise<void>;
+  onBatchRemoveConfirmOpenChange?: (open: boolean) => void;
   accentColor?: string;
   className?: string;
 };
 
 export type PlayerQueuePlacement = "default" | "immersive-desktop" | "bottom-sheet";
 
-type PlayerQueueDrawerProps = Omit<PlayerQueueListProps, "className"> & {
+type PlayerQueueDrawerProps = Omit<PlayerQueueListProps, "className" | "onBatchRemoveConfirmOpenChange"> & {
   accentSoft?: string;
   compactMobile?: boolean;
   testId?: string;
@@ -96,14 +104,21 @@ export function PlayerQueueDrawer({
   placement = compactMobile ? "bottom-sheet" : "default"
 }: PlayerQueueDrawerProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [isConfirmDialogOpen, setIsConfirmDialogOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const toggleDrawer = () => setIsOpen((current) => !current);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || isConfirmDialogOpen) return;
 
     const handlePointerDown = (event: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+      if (
+        shouldDismissQueueDrawerOnPointerDown({
+          target: event.target,
+          rootElement: rootRef.current,
+          isConfirmDialogOpen
+        })
+      ) {
         setIsOpen(false);
       }
     };
@@ -120,9 +135,9 @@ export function PlayerQueueDrawer({
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isOpen]);
+  }, [isConfirmDialogOpen, isOpen]);
 
-  useBackHandler(() => setIsOpen(false), isOpen);
+  useBackHandler(() => setIsOpen(false), isOpen && !isConfirmDialogOpen);
 
   const isImmersiveDesktop = placement === "immersive-desktop";
   const isBottomSheet = placement === "bottom-sheet";
@@ -181,20 +196,26 @@ export function PlayerQueueDrawer({
           {isImmersiveDesktop ? (
             <div
               aria-hidden="true"
-              className="fixed inset-0 z-[85] bg-black/35 backdrop-blur-[1px]"
-              onClick={() => setIsOpen(false)}
+              className="fixed inset-0 z-[85] bg-black/35 md:backdrop-blur-[1px]"
+              onClick={() => {
+                if (!isConfirmDialogOpen) setIsOpen(false);
+              }}
             />
           ) : isBottomSheet ? (
             <div
               aria-hidden="true"
-              className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm"
-              onClick={() => setIsOpen(false)}
+              className="fixed inset-0 z-[95] bg-black/60 md:backdrop-blur-sm"
+              onClick={() => {
+                if (!isConfirmDialogOpen) setIsOpen(false);
+              }}
             />
           ) : (
             <div
               aria-hidden="true"
-              className="fixed inset-0 z-[95] bg-black/60 backdrop-blur-sm sm:hidden"
-              onClick={() => setIsOpen(false)}
+              className="fixed inset-0 z-[95] bg-black/60 sm:hidden"
+              onClick={() => {
+                if (!isConfirmDialogOpen) setIsOpen(false);
+              }}
             />
           )}
 
@@ -203,10 +224,10 @@ export function PlayerQueueDrawer({
             data-testid="player-queue-drawer"
             className={
               isImmersiveDesktop
-                ? "light-player-queue fixed bottom-10 right-6 lg:right-10 xl:right-14 z-[90] flex max-h-[min(72vh,560px)] w-[min(460px,calc(100vw-3rem))] flex-col overflow-hidden rounded-2xl border border-surface-border bg-background-secondary text-foreground shadow-2xl animate-slide-up origin-bottom-right"
+                ? "light-player-queue fixed bottom-10 right-6 lg:right-10 xl:right-14 z-[90] flex max-h-[min(calc(72*var(--app-dvh)),560px)] w-[min(460px,calc(100dvw-3rem))] flex-col overflow-hidden rounded-2xl border border-surface-border bg-background-secondary text-foreground shadow-2xl animate-slide-up origin-bottom-right"
                 : isBottomSheet
                 ? "light-player-queue fixed inset-x-0 bottom-0 top-auto z-[100] mb-0 flex w-full max-h-[calc(75*var(--app-dvh))] flex-col overflow-hidden rounded-t-2xl border-t border-surface-border bg-background-secondary text-foreground shadow-2xl animate-slide-up pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
-                : "light-player-queue absolute bottom-full right-0 z-50 mb-3 flex max-h-[60vh] w-[min(500px,calc(100vw-1rem))] flex-col overflow-hidden rounded-xl border border-surface-border bg-background-secondary text-foreground shadow-2xl animate-slide-up origin-bottom-right max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:top-auto max-sm:z-[100] max-sm:mb-0 max-sm:w-full max-sm:max-h-[calc(75*var(--app-dvh))] max-sm:rounded-b-none max-sm:rounded-t-2xl max-sm:border-x-0 max-sm:border-b-0 max-sm:border-t max-sm:border-surface-border max-sm:pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
+                : "light-player-queue absolute bottom-full right-0 z-50 mb-3 flex max-h-[calc(60*var(--app-dvh))] w-[min(500px,calc(100dvw-1rem))] flex-col overflow-hidden rounded-xl border border-surface-border bg-background-secondary text-foreground shadow-2xl animate-slide-up origin-bottom-right max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:top-auto max-sm:z-[100] max-sm:mb-0 max-sm:w-full max-sm:max-h-[calc(75*var(--app-dvh))] max-sm:rounded-b-none max-sm:rounded-t-2xl max-sm:border-x-0 max-sm:border-b-0 max-sm:border-t max-sm:border-surface-border max-sm:pb-[calc(0.5rem+env(safe-area-inset-bottom))]"
             }
           >
             {isBottomSheet || !isImmersiveDesktop ? (
@@ -239,6 +260,7 @@ export function PlayerQueueDrawer({
               canReorderQueue={canReorderQueue}
               currentQueueItemId={currentQueueItemId}
               nextQueueItemId={nextQueueItemId}
+              onBatchRemoveConfirmOpenChange={setIsConfirmDialogOpen}
               onPlayNextQueueItem={onPlayNextQueueItem}
               onPlayQueueItem={onPlayQueueItem}
               onRemoveQueueItem={onRemoveQueueItem}
@@ -272,6 +294,7 @@ export function PlayerQueueList({
   onRemoveQueueItem,
   onRemoveQueueItems,
   onReorderQueue,
+  onBatchRemoveConfirmOpenChange,
   accentColor = "rgb(0 148 255)",
   className = ""
 }: PlayerQueueListProps) {
@@ -282,7 +305,10 @@ export function PlayerQueueList({
   } | null>(null);
   const [isSelectMode, setIsSelectMode] = useState(false);
   const [selectedQueueItemIds, setSelectedQueueItemIds] = useState<Set<string>>(new Set());
+  const [showBatchRemoveConfirm, setShowBatchRemoveConfirm] = useState(false);
+  const [isBatchRemoving, setIsBatchRemoving] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const isBusy = isPending || isBatchRemoving;
   const touchReorderRef = useRef<TouchReorderState | null>(null);
   const touchReorderTimerRef = useRef<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -366,7 +392,7 @@ export function PlayerQueueList({
   }
 
   function reorderQueueItem(sourceItemId: string, targetItemId: string, position: "before" | "after") {
-    if (sourceItemId === targetItemId || isPending) return;
+    if (sourceItemId === targetItemId || isBusy) return;
     const reorderedIds = reorderWithPosition(
       queue.map((item) => item.id),
       sourceItemId,
@@ -504,22 +530,45 @@ export function PlayerQueueList({
     });
   };
 
-  const handleBatchRemove = async () => {
-    if (selectedQueueItemIds.size === 0 || !canRemoveQueue) return;
-    const ids = Array.from(selectedQueueItemIds);
-    if (!window.confirm(`确定将选中的 ${ids.length} 首歌曲移出播放队列吗？`)) return;
+  useEffect(() => {
+    onBatchRemoveConfirmOpenChange?.(showBatchRemoveConfirm);
+    return () => onBatchRemoveConfirmOpenChange?.(false);
+  }, [onBatchRemoveConfirmOpenChange, showBatchRemoveConfirm]);
 
-    startTransition(async () => {
-      if (onRemoveQueueItems) {
-        await onRemoveQueueItems(ids);
-      } else {
-        for (const id of ids) {
-          await onRemoveQueueItem(id);
-        }
-      }
+  useEffect(() => {
+    if (!isSelectMode) return;
+    if (queue.length === 0) {
       setIsSelectMode(false);
       setSelectedQueueItemIds(new Set());
+      setShowBatchRemoveConfirm(false);
+      return;
+    }
+    setSelectedQueueItemIds((previous) => {
+      const next = pruneSelectedQueueItemIds(previous, queue);
+      if (next.size === 0) {
+        setShowBatchRemoveConfirm(false);
+      }
+      return next;
     });
+  }, [isSelectMode, queue]);
+
+  const handleBatchRemove = async () => {
+    if (selectedQueueItemIds.size === 0 || !canRemoveQueue || isBatchRemoving) return;
+    const ids = Array.from(selectedQueueItemIds);
+
+    setIsBatchRemoving(true);
+    try {
+      await executeQueueBatchRemoval({
+        ids,
+        onRemoveQueueItems,
+        onRemoveQueueItem
+      });
+      setIsSelectMode(false);
+      setSelectedQueueItemIds(new Set());
+      setShowBatchRemoveConfirm(false);
+    } finally {
+      setIsBatchRemoving(false);
+    }
   };
 
   return (
@@ -561,8 +610,8 @@ export function PlayerQueueList({
                 <button
                   type="button"
                   data-testid="queue-batch-remove-button"
-                  disabled={selectedQueueItemIds.size === 0 || isPending}
-                  onClick={() => void handleBatchRemove()}
+                  disabled={selectedQueueItemIds.size === 0 || isBusy}
+                  onClick={() => setShowBatchRemoveConfirm(true)}
                   className="inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium text-destructive hover:bg-destructive/10 transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                 >
                   <Trash2 size={12} />
@@ -571,11 +620,12 @@ export function PlayerQueueList({
                 <button
                   type="button"
                   data-testid="queue-batch-mode-exit"
+                  disabled={isBusy}
                   onClick={() => {
                     setIsSelectMode(false);
                     setSelectedQueueItemIds(new Set());
                   }}
-                  className="rounded px-1.5 py-0.5 text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors cursor-pointer"
+                  className="rounded px-1.5 py-0.5 text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                 >
                   完成
                 </button>
@@ -762,6 +812,7 @@ export function PlayerQueueList({
                         track={track}
                         members={members}
                         currentSessionId={currentSessionId}
+                        onPlay={canControlPlayback && !isCurrent ? () => void onPlayQueueItem(item.id) : undefined}
                       />
                     </div>
                     <div className="min-w-0 flex-1 pr-2">
@@ -774,6 +825,7 @@ export function PlayerQueueList({
                        </p>
                        <p className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-foreground-muted/70">
                          <span className="shrink-0 tabular-nums">{formatDuration(track?.durationMs ?? 0)}</span>
+                         <TrackQualityTag track={track} />
                          <span className="min-w-0 truncate">{memberName}上传</span>
                        </p>
                     </div>
@@ -788,7 +840,7 @@ export function PlayerQueueList({
                               : "text-foreground-muted hover:bg-surface-hover/60 hover:text-foreground"
                           }`}
                           data-testid="queue-item-next-button"
-                          disabled={isCurrent || isPending}
+                          disabled={isCurrent || isBusy}
                           onClick={() => void onPlayNextQueueItem(item.id)}
                           title="下一首播放"
                           type="button"
@@ -823,7 +875,7 @@ export function PlayerQueueList({
                         variant="ghost"
                         size="icon"
                         className="h-7 w-7 text-foreground-muted hover:bg-red-500/15 hover:text-red-400 sm:h-7 sm:w-7"
-                        disabled={!canRemove}
+                        disabled={!canRemove || isBusy}
                         onClick={() => startTransition(() => void onRemoveQueueItem(item.id))}
                         title="移除"
                       >
@@ -839,7 +891,7 @@ export function PlayerQueueList({
               </div>
             )}
             
-            {isPending ? (
+            {isBusy ? (
               <div className="light-player-queue-pending absolute inset-0 z-10 flex items-center justify-center bg-background/80 backdrop-blur-sm">
                  <div className="light-player-queue-pending-pill flex items-center gap-2 rounded-full border border-surface-border bg-background-secondary px-4 py-1.5 shadow-lg">
                     <div className="w-2 h-2 rounded-full bg-accent animate-ping" />
@@ -848,6 +900,23 @@ export function PlayerQueueList({
               </div>
             ) : null}
       </div>
+
+      <ConfirmDialog
+        open={showBatchRemoveConfirm}
+        title="移出播放队列"
+        description={`确定将选中的 ${selectedQueueItemIds.size} 首歌曲移出播放队列吗？`}
+        confirmLabel="移出"
+        destructive
+        pending={isBusy}
+        onCancel={() => {
+          if (!isBatchRemoving) {
+            setShowBatchRemoveConfirm(false);
+          }
+        }}
+        onConfirm={() => {
+          void handleBatchRemove();
+        }}
+      />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useRef, type Dispatch, type SetStateAction } from "react";
 import {
@@ -39,6 +39,8 @@ type UseRoomActionsOptions = {
 import {
   createPendingPausePlayback,
   createPendingSeekPlayback,
+  hasPlaybackTimelineAdvanced,
+  resolvePlaybackMutationPreflight,
   runBestEffortRoomLeave,
   shouldResetPlayerAfterQueueRemoval,
   shouldResetPlayerAfterTrackRemoval,
@@ -68,26 +70,26 @@ export function useRoomActions({
   const playbackMutationChainRef = useRef<Promise<void>>(Promise.resolve());
   const latestPlaybackStateRef = useRef<{
     roomId: string | null;
-    revision: number | null;
+    playback: PlaybackSnapshot | null;
   }>({
     roomId: roomSnapshot?.room.id ?? null,
-    revision: roomSnapshot?.room.playback.playbackRevision ?? null
+    playback: roomSnapshot?.room.playback ?? null
   });
   const renderedRoomId = roomSnapshot?.room.id ?? null;
-  const renderedPlaybackRevision = roomSnapshot?.room.playback.playbackRevision ?? null;
+  const renderedPlayback = roomSnapshot?.room.playback ?? null;
   if (latestPlaybackStateRef.current.roomId !== renderedRoomId) {
     latestPlaybackStateRef.current = {
       roomId: renderedRoomId,
-      revision: renderedPlaybackRevision
+      playback: renderedPlayback
     };
   }
   if (
-    renderedPlaybackRevision !== null &&
+    renderedPlayback !== null &&
     latestPlaybackStateRef.current.roomId === renderedRoomId &&
-    (latestPlaybackStateRef.current.revision === null ||
-      renderedPlaybackRevision >= latestPlaybackStateRef.current.revision)
+    (latestPlaybackStateRef.current.playback === null ||
+      renderedPlayback.playbackRevision >= latestPlaybackStateRef.current.playback.playbackRevision)
   ) {
-    latestPlaybackStateRef.current.revision = renderedPlaybackRevision;
+    latestPlaybackStateRef.current.playback = renderedPlayback;
   }
 
   const syncRoomSnapshot = useCallback(
@@ -183,19 +185,30 @@ export function useRoomActions({
         if (latestPlaybackStateRef.current.roomId !== roomId) {
           latestPlaybackStateRef.current = {
             roomId,
-            revision: null
+            playback: null
           };
         }
-        let nextExpectedVersion = Math.max(
+        const preflight = resolvePlaybackMutationPreflight({
           expectedVersion,
-          latestPlaybackStateRef.current.revision ?? 0
-        );
+          latestPlayback: latestPlaybackStateRef.current.playback,
+          retryTarget,
+          options
+        });
+        if (preflight.action === "skip") {
+          if (!options?.silentOnConflictSkip) {
+            setStatusMessage("播放曲目已更新，本次操作未重试。");
+          }
+          return options?.returnSnapshotOnConflictSkip
+            ? latestPlaybackStateRef.current.playback
+            : null;
+        }
+        let nextExpectedVersion = preflight.expectedVersion;
 
-        for (let attempt = 0; attempt < 2; attempt += 1) {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
           try {
             const playback = await requestPlayback(nextExpectedVersion);
             if (latestPlaybackStateRef.current.roomId === roomId) {
-              latestPlaybackStateRef.current.revision = playback.playbackRevision;
+              latestPlaybackStateRef.current.playback = playback;
             }
             dispatchRoomStateEvent({
               type: "server-playback-patch",
@@ -219,14 +232,17 @@ export function useRoomActions({
               // remain on a stale track after a successful cut.
               try {
                 const snapshot = await syncRoomSnapshot(roomId);
-                if (
-                  snapshot.room.playback.playbackRevision > nextExpectedVersion ||
-                  (retryTarget &&
-                    shouldRetryPlaybackMutationAfterConflict(
+                const alreadyMovedOn = retryTarget
+                  ? !shouldRetryPlaybackMutationAfterConflict(
                       retryTarget,
-                      snapshot.room.playback
-                    ))
-                ) {
+                      snapshot.room.playback,
+                      options
+                    )
+                  : snapshot.room.playback.playbackRevision > nextExpectedVersion;
+                if (alreadyMovedOn) {
+                  if (latestPlaybackStateRef.current.roomId === roomId) {
+                    latestPlaybackStateRef.current.playback = snapshot.room.playback;
+                  }
                   return snapshot.room.playback;
                 }
                 // The mutation never committed: roll the optimistic pending
@@ -235,8 +251,7 @@ export function useRoomActions({
                 // version-gated patch path would reject it and the room would
                 // stay diverged until someone else moves playback forward.
                 if (latestPlaybackStateRef.current.roomId === roomId) {
-                  latestPlaybackStateRef.current.revision =
-                    snapshot.room.playback.playbackRevision;
+                  latestPlaybackStateRef.current.playback = snapshot.room.playback;
                 }
                 dispatchRoomStateEvent({
                   type: "playback-rollback",
@@ -251,7 +266,7 @@ export function useRoomActions({
               return null;
             }
 
-            if (attempt === 1) {
+            if (attempt === 2) {
               setStatusMessage(toUserFacingError(error));
               return null;
             }
@@ -259,17 +274,20 @@ export function useRoomActions({
             try {
               const snapshot = await syncRoomSnapshot(roomId);
               if (latestPlaybackStateRef.current.roomId === roomId) {
-                latestPlaybackStateRef.current.revision = snapshot.room.playback.playbackRevision;
+                latestPlaybackStateRef.current.playback = snapshot.room.playback;
               }
               if (
                 retryTarget &&
                 !shouldRetryPlaybackMutationAfterConflict(
                   retryTarget,
-                  snapshot.room.playback
+                  snapshot.room.playback,
+                  options
                 )
               ) {
-                setStatusMessage("播放曲目已更新，本次操作未重试。");
-                return null;
+                if (!options?.silentOnConflictSkip) {
+                  setStatusMessage("播放曲目已更新，本次操作未重试。");
+                }
+                return options?.returnSnapshotOnConflictSkip ? snapshot.room.playback : null;
               }
               nextExpectedVersion = snapshot.room.playback.playbackRevision;
             } catch (refreshError) {
@@ -303,12 +321,13 @@ export function useRoomActions({
         remoteWaitMs: 150,
         completeLocalExit: async () => {
           setSuppressRoomRecovery(true);
-          dispatchRoomStateEvent({ type: "local-reset" });
           resetPlayerSurface();
           roomAudioOutput.releaseRoomAudioSession();
           closeDesktopLyricsNative();
           resetRealtimePeer();
           window.localStorage.removeItem(lastRoomStorageKey);
+        },
+        onRemoteSettled: () => {
           void refreshAvailableRooms().catch(() => undefined);
         }
       });
@@ -326,7 +345,6 @@ export function useRoomActions({
     }
   }, [
     activeSession,
-    dispatchRoomStateEvent,
     roomSnapshot,
     setSuppressRoomRecovery,
     resetPlayerSurface,
@@ -345,7 +363,6 @@ export function useRoomActions({
       const trackIds = roomSnapshot.tracks.map((track) => track.id);
       await soqaroApi.deleteRoom(roomSnapshot.room.id);
       setSuppressRoomRecovery(true);
-      dispatchRoomStateEvent({ type: "local-reset" });
       resetPlayerSurface();
       roomAudioOutput.releaseRoomAudioSession();
       closeDesktopLyricsNative();
@@ -357,7 +374,7 @@ export function useRoomActions({
         // Room deletion already succeeded on the server. Do not fail the exit flow
         // if optional local cleanup cannot finish.
       }
-      await refreshAvailableRooms();
+      void refreshAvailableRooms().catch(() => undefined);
       setStatusMessage("房间已解散。");
       return true;
     } catch (error) {
@@ -366,7 +383,6 @@ export function useRoomActions({
     }
   }, [
     activeSession,
-    dispatchRoomStateEvent,
     roomSnapshot,
     onRoomDeleted,
     setSuppressRoomRecovery,
@@ -600,7 +616,8 @@ export function useRoomActions({
             expectedVersion
           });
         },
-        currentPlayback
+        currentPlayback,
+        { preserveExpectedVersion: true }
       );
     },
     [
@@ -631,78 +648,35 @@ export function useRoomActions({
     );
   }, [roomSnapshot, activeSession, getCurrentPeerId, runPlaybackMutation]);
 
-  const nextTrack = useCallback(async () => {
+  const nextTrack = useCallback(async (options?: PlaybackMutationOptions) => {
     if (!roomSnapshot || !activeSession || !hasRoomPermission(roomSnapshot, activeSession.userId, "player")) {
-      return;
+      return null;
     }
 
-    await runPlaybackMutation(
+    const safeOptions =
+      options && typeof options === "object" && !("nativeEvent" in options)
+        ? options
+        : undefined;
+    const targetPlayback = safeOptions?.expectedPlayback ?? roomSnapshot.room.playback;
+
+    return runPlaybackMutation(
       roomSnapshot.room.id,
-      roomSnapshot.room.playback.playbackRevision,
+      targetPlayback.playbackRevision,
       (expectedVersion) =>
         soqaroApi.updatePlayback(roomSnapshot.room.id, {
           action: "next",
           actorPeerId: getCurrentPeerId?.() ?? undefined,
           expectedVersion
         }),
-      roomSnapshot.room.playback
+      targetPlayback,
+      {
+        requireSameTimelineAnchor: true,
+        silentOnConflictSkip: true,
+        returnSnapshotOnConflictSkip: true,
+        ...safeOptions
+      }
     );
   }, [roomSnapshot, activeSession, getCurrentPeerId, runPlaybackMutation]);
-
-  const savePlaylistFromQueue = useCallback(
-    async (title: string) => {
-      if (!activeSession || !roomSnapshot) {
-        return;
-      }
-
-      try {
-        await soqaroApi.createPlaylistFromRoom({
-          roomId: roomSnapshot.room.id,
-          title,
-          description: "从当前房间队列保存"
-        });
-        await refreshPlaylists();
-        setStatusMessage(`歌单“${title}”已保存。`);
-      } catch (error) {
-        setStatusMessage(toUserFacingError(error));
-      }
-    },
-    [activeSession, roomSnapshot, refreshPlaylists, setStatusMessage]
-  );
-
-  const updatePlaylistTitle = useCallback(
-    async (playlistId: string, title: string) => {
-      if (!activeSession) {
-        return;
-      }
-
-      try {
-        await soqaroApi.updatePlaylist(playlistId, { title });
-        await refreshPlaylists();
-        setStatusMessage("歌单名称已更新。");
-      } catch (error) {
-        setStatusMessage(toUserFacingError(error));
-      }
-    },
-    [activeSession, refreshPlaylists, setStatusMessage]
-  );
-
-  const updatePlaylistTracks = useCallback(
-    async (playlistId: string, trackIds: string[]) => {
-      if (!activeSession) {
-        return;
-      }
-
-      try {
-        await soqaroApi.updatePlaylist(playlistId, { trackIds });
-        await refreshPlaylists();
-        setStatusMessage("歌单曲目已更新。");
-      } catch (error) {
-        setStatusMessage(toUserFacingError(error));
-      }
-    },
-    [activeSession, refreshPlaylists, setStatusMessage]
-  );
 
   const deletePlaylist = useCallback(
     async (playlistId: string) => {
@@ -766,6 +740,7 @@ export function useRoomActions({
         const errMsg = toUserFacingError(error);
         setStatusMessage(errMsg);
         importTaskStore.finishTask(taskId, { error: errMsg });
+        throw error;
       }
     },
     [activeSession, roomSnapshot, setStatusMessage, syncRoomSnapshot]
@@ -985,7 +960,8 @@ export function useRoomActions({
             expectedVersion
           });
         },
-        currentPlayback
+        currentPlayback,
+        { preserveExpectedVersion: true }
       );
     },
     [
@@ -998,12 +974,21 @@ export function useRoomActions({
   );
 
   const handleEnded = useCallback(async () => {
-    if (!roomSnapshot) {
-      return;
+    if (!roomSnapshot || !activeSession) {
+      return false;
+    }
+    if (!hasRoomPermission(roomSnapshot, activeSession.userId, "player")) {
+      return true;
     }
 
-    await nextTrack();
-  }, [roomSnapshot, nextTrack]);
+    const previousPlayback = roomSnapshot.room.playback;
+    const result = await nextTrack({
+      requireSameTimelineAnchor: true,
+      silentOnConflictSkip: true,
+      returnSnapshotOnConflictSkip: true
+    });
+    return hasPlaybackTimelineAdvanced(previousPlayback, result);
+  }, [activeSession, roomSnapshot, nextTrack]);
 
   return {
     refreshRoomSnapshot,
@@ -1018,9 +1003,6 @@ export function useRoomActions({
     pauseTrack,
     prevTrack,
     nextTrack,
-    savePlaylistFromQueue,
-    updatePlaylistTitle,
-    updatePlaylistTracks,
     updateRoom,
     updateMemberPermissions,
     removeMember,

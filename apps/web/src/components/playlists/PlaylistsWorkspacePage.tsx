@@ -13,7 +13,6 @@ import {
   NetworkPlaylistCard,
   PlaylistDetailView,
   tracksForLocalPlaylist,
-  resolveLegacyNetworkPlaylistArtwork,
   getPlaylistArtworkCandidates,
   uniqueArtworkUrls,
   getNetworkPlaylistSource,
@@ -49,7 +48,7 @@ import {
   requestLocalAudioDirectoryPermission,
   type LocalAudioStorageState
 } from "@/features/library/local-audio-storage";
-import { soqaroApi } from "@/lib/network/soqaro-api";
+import { playlistsChangedEventName, soqaroApi } from "@/lib/network/soqaro-api";
 import {
   isLocalPlaylistMirror,
   localPlaylistIdFromMirror,
@@ -71,7 +70,7 @@ type TrackMoveRequest = {
 };
 
 export function PlaylistsWorkspacePage({
-  playlistView = "local",
+  playlistView = "network",
   embedded = false
 }: {
   playlistView?: "local" | "network";
@@ -79,7 +78,7 @@ export function PlaylistsWorkspacePage({
 }) {
   const router = useRouter();
   const authEntryHref = buildWorkspaceAuthHref({
-    redirectTo: "/app/playlists"
+    redirectTo: playlistView === "local" ? "/app/profile/playlists" : "/app/playlists"
   });
   const { activeSession, hydrated } = useSessionIdentity({
     sessionStorageKey: "soqaro-session",
@@ -241,29 +240,6 @@ export function PlaylistsWorkspacePage({
       return readLocalData();
     };
 
-    if (playlistView === "local") {
-      try {
-        const localData = await loadLocalData();
-        if (version !== refreshVersion.current) return 0;
-        const localPlaylistRecords = ensureDefaultLocalPlaylist({
-          trackIds: getDefaultLocalPlaylistTrackIds(
-            localData.tracks,
-            new Set(localData.storage.savedFileHashes),
-            { allowUnverifiedWhenEmpty: localData.storage.permission !== "granted" }
-          ),
-          sourceDirectoryName: localData.storage.directoryName
-        });
-        applyLocalData(localData.tracks, localPlaylistRecords, localData.roomTracks);
-        setMessage(null);
-        return localData.tracks.length;
-      } catch {
-        if (version !== refreshVersion.current) return 0;
-        setPlaylistDataLoaded(true);
-        setMessage("本地歌单加载失败，请刷新重试。");
-        return 0;
-      }
-    }
-
     const loadNetworkData = async () => {
       const playlists = await soqaroApi.listMyPlaylists();
       applyDatabasePlaylists(playlists);
@@ -277,10 +253,11 @@ export function PlaylistsWorkspacePage({
     if (version !== refreshVersion.current) return 0;
 
     if (localResult.status === "rejected") {
+      if (playlistView === "local") setPlaylistDataLoaded(true);
       setMessage("本地歌单加载失败，请刷新重试。");
     }
     if (networkResult.status === "rejected") {
-      setPlaylistDataLoaded(true);
+      if (playlistView === "network") setPlaylistDataLoaded(true);
       if (networkPlaylistsRef.current.length === 0) {
         setMessage("网络歌单加载失败，请稍后重试；本地音频仍可使用。");
       }
@@ -329,6 +306,13 @@ export function PlaylistsWorkspacePage({
   useEffect(() => {
     if (!activeSession) return;
     void refresh().catch(() => setMessage("歌单数据加载失败，请刷新重试。"));
+    const handlePlaylistsChanged = () => {
+      void refresh().catch(() => undefined);
+    };
+    window.addEventListener(playlistsChangedEventName, handlePlaylistsChanged);
+    return () => {
+      window.removeEventListener(playlistsChangedEventName, handlePlaylistsChanged);
+    };
   }, [activeSession, playlistView, refresh]);
 
   useEffect(() => {
@@ -374,12 +358,10 @@ export function PlaylistsWorkspacePage({
               ...cachedArtwork
             ]);
           } catch {
-            const legacyArtwork = await resolveLegacyNetworkPlaylistArtwork(playlist, roomTrackIndex);
-            artworkUrls = uniqueArtworkUrls([...cachedArtwork, ...legacyArtwork]);
+            artworkUrls = uniqueArtworkUrls(cachedArtwork);
           }
         } else {
-          const legacyArtwork = await resolveLegacyNetworkPlaylistArtwork(playlist, roomTrackIndex);
-          artworkUrls = uniqueArtworkUrls([...cachedArtwork, ...legacyArtwork]);
+          artworkUrls = uniqueArtworkUrls(cachedArtwork);
         }
 
         if (!cancelled && artworkUrls.length > 0) {

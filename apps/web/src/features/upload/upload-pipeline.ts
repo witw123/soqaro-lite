@@ -1,4 +1,4 @@
-import type { TrackMeta } from "@soqaro/shared";
+import { isSafeArtworkUrl, type TrackMeta } from "@soqaro/shared";
 import type { UploadedTrack } from "@/features/library/audio-utils";
 
 type TrackRegistrationDraft = Omit<TrackMeta, "id"> & {
@@ -11,6 +11,16 @@ type TrackRegistrationDraft = Omit<TrackMeta, "id"> & {
 // limit, so never send an oversized local representation to the server.
 const maxRegisterArtworkUrlLength = 4096;
 
+const MAX_LYRICS_LENGTH = 100_000;
+
+function normalizeLyricsField(value: string | null | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  return trimmed.length > MAX_LYRICS_LENGTH ? trimmed.slice(0, MAX_LYRICS_LENGTH) : trimmed;
+}
+
 export function buildRegisterTrackPayload(track: Omit<TrackMeta, "id"> & { id?: string }) {
   const artworkUrl = track.artworkUrl?.trim() || null;
   return {
@@ -18,16 +28,18 @@ export function buildRegisterTrackPayload(track: Omit<TrackMeta, "id"> & { id?: 
     title: track.title,
     artist: track.artist,
     album: track.album,
-    lyrics: track.lyrics ?? null,
-    translatedLyrics: track.translatedLyrics ?? null,
-    romanizedLyrics: track.romanizedLyrics ?? null,
+    lyrics: normalizeLyricsField(track.lyrics),
+    translatedLyrics: normalizeLyricsField(track.translatedLyrics),
+    romanizedLyrics: normalizeLyricsField(track.romanizedLyrics),
     durationMs: track.durationMs,
     bitrate: track.bitrate,
     sizeBytes: track.sizeBytes,
     codec: track.codec,
     mimeType: track.mimeType,
     fileHash: track.fileHash,
-    artworkUrl: artworkUrl && artworkUrl.length <= maxRegisterArtworkUrlLength
+    artworkUrl: artworkUrl &&
+      artworkUrl.length <= maxRegisterArtworkUrlLength &&
+      isSafeArtworkUrl(artworkUrl)
       ? artworkUrl
       : null,
     ownerSessionId: track.ownerSessionId,
@@ -65,6 +77,7 @@ export async function processSelectedTrackFiles(input: {
   }) => Promise<void>;
   deleteTrack?: (roomId: string, trackId: string) => Promise<unknown>;
   deleteLocalTrackData?: (trackIds: readonly string[]) => Promise<void>;
+  signal?: AbortSignal;
   onTrackStart?: (file: File, index: number, total: number) => void;
   onTrackReady?: (trackId: string, upload: UploadedTrack, track: TrackMeta) => Promise<void> | void;
 }) {
@@ -85,10 +98,13 @@ export async function processSelectedTrackFiles(input: {
   );
 
   for (let fileIndex = 0; fileIndex < input.files.length; fileIndex++) {
+    if (input.signal?.aborted) {
+      break;
+    }
     const file = input.files[fileIndex];
     input.onTrackStart?.(file, fileIndex, input.files.length);
     const objectUrl = input.createObjectUrl(file);
-    let retainObjectUrl = false;
+    let objectUrlRevoked = false;
     // Cheap file-identity marker claimed before the expensive decode/encode:
     // two concurrent imports of the same file (double submit, cached-library
     // refresh racing a manual pick) must not both run through buildTrackMeta
@@ -103,6 +119,8 @@ export async function processSelectedTrackFiles(input: {
       claimedFileSlot = true;
 
       const track = await input.buildTrackMeta(file, objectUrl);
+      input.revokeObjectUrl(objectUrl);
+      objectUrlRevoked = true;
       const uploadHashKey = `${input.activeSession.userId}:${track.fileHash}`;
 
       if (input.inFlightUploadHashes.has(uploadHashKey)) {
@@ -126,8 +144,6 @@ export async function processSelectedTrackFiles(input: {
       }
 
       const upload = {
-        file,
-        objectUrl,
         origin: "live-upload"
       } satisfies UploadedTrack;
       try {
@@ -149,7 +165,6 @@ export async function processSelectedTrackFiles(input: {
         ]);
         throw error;
       }
-      retainObjectUrl = true;
       uploads[registered.id] = upload;
       await input.onTrackReady?.(registered.id, upload, registered);
       registeredTracks.push(registered);
@@ -158,7 +173,7 @@ export async function processSelectedTrackFiles(input: {
       if (claimedFileSlot) {
         input.inFlightUploadHashes.delete(fileIdentityKey);
       }
-      if (!retainObjectUrl) {
+      if (!objectUrlRevoked) {
         input.revokeObjectUrl(objectUrl);
       }
     }

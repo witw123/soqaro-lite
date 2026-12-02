@@ -441,20 +441,47 @@ export class LocalRepository {
     );
 
     const tracks = await this.listTracks();
+    const tracksByHash = new Map(tracks.map((record) => [record.fileHash, record]));
+    const activeTrackIdsByHash = new Map<string, Set<string>>();
+    for (const track of snapshot.tracks) {
+      let ids = activeTrackIdsByHash.get(track.fileHash);
+      if (!ids) {
+        ids = new Set();
+        activeTrackIdsByHash.set(track.fileHash, ids);
+      }
+      ids.add(track.id);
+    }
+
     for (const record of tracks) {
-      const roomRefs = record.roomRefs?.filter((ref) => ref.roomId !== snapshot.room.id) ?? [];
-      if (roomRefs.length !== (record.roomRefs?.length ?? 0)) {
+      const existingRefs = record.roomRefs;
+      if (!existingRefs || existingRefs.length === 0) continue;
+      const activeIds = activeTrackIdsByHash.get(record.fileHash);
+      const roomRefs = existingRefs.filter(
+        (ref) => ref.roomId !== snapshot.room.id || Boolean(activeIds?.has(ref.trackId))
+      );
+      if (roomRefs.length !== existingRefs.length) {
         await this.writeTrack({ ...record, roomRefs }, { touchManifest: false });
+        const nextCached: LocalRepositoryTrackRecord = { ...record };
+        if (roomRefs.length > 0) {
+          nextCached.roomRefs = roomRefs;
+        } else {
+          delete nextCached.roomRefs;
+        }
+        tracksByHash.set(record.fileHash, nextCached);
       }
       // Room membership is metadata, not cache ownership. Cached audio stays
       // available after a room snapshot no longer references the track.
     }
 
     for (const track of snapshot.tracks) {
-      const existing = await this.readTrack(track.fileHash);
+      const existing = tracksByHash.get(track.fileHash);
       const existingRoomRefs = existing?.roomRefs ?? [];
       const hasCurrentRoomRef = existingRoomRefs.some(
-        (ref) => ref.roomId === snapshot.room.id && ref.trackId === track.id
+        (ref) =>
+          ref.roomId === snapshot.room.id &&
+          ref.trackId === track.id &&
+          ref.ownerSessionId === track.ownerSessionId &&
+          ref.ownerNickname === track.ownerNickname
       );
       if (existing && hasCurrentRoomRef) {
         continue;
@@ -474,7 +501,7 @@ export class LocalRepository {
       if (!lyricsPath && existing?.lyricsPath) {
         await this.removePath(existing.lyricsPath);
       }
-      await this.writeTrack({
+      const nextTrackRecord: LocalRepositoryTrackRecord = {
         schemaVersion: 1,
         fileHash: track.fileHash,
         title: track.title,
@@ -506,7 +533,9 @@ export class LocalRepository {
         roomRefs,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now
-      }, { touchManifest: false });
+      };
+      await this.writeTrack(nextTrackRecord, { touchManifest: false });
+      tracksByHash.set(track.fileHash, nextTrackRecord);
     }
     await this.touch();
   }
@@ -637,6 +666,107 @@ export class LocalRepository {
     );
   }
 
+  async beginPlaybackAssetWrite(manifest: PlaybackAssetManifest) {
+    const basePath = this.getPlaybackAssetPath(manifest.assetId, manifest.profileId);
+    const existing = await this.readPlaybackAsset(manifest.assetId, manifest.profileId);
+    if (existing && existing.units.length === manifest.unitCount) {
+      return null;
+    }
+
+    const journalId = `playback-${manifest.profileId}-${manifest.assetId}`;
+    const journalPath = `${localRepositoryDirectoryName}/tmp/${journalId}.json`;
+    await this.writeJson(journalPath, {
+      storageSchemaVersion: 1,
+      id: journalId,
+      kind: "playback-asset",
+      targetPath: basePath
+    } satisfies LocalRepositoryTempWrite);
+
+    const unitDescriptors: Array<LocalRepositoryPlaybackUnit | undefined> = new Array(
+      manifest.unitCount
+    );
+    let unitsDirectory: FileSystemDirectoryHandle;
+    try {
+      const resolvedUnitsDirectory = await getDirectoryByParts(
+        this.root,
+        splitSafePath(`${basePath}/units`),
+        true
+      );
+      if (!resolvedUnitsDirectory) throw new Error("无法创建播放分片目录。");
+      unitsDirectory = resolvedUnitsDirectory;
+    } catch (error) {
+      await this.removeDirectory(basePath).catch(() => undefined);
+      await this.removePath(journalPath).catch(() => undefined);
+      throw error;
+    }
+
+    const abort = async () => {
+      await this.removeDirectory(basePath).catch(() => undefined);
+      await this.removePath(journalPath).catch(() => undefined);
+    };
+
+    return {
+      writeUnits: async (
+        units: ReadonlyArray<{ descriptor: AssetUnitDescriptor; payload: ArrayBuffer }>
+      ) => {
+        if (units.length === 0) return;
+        let nextBatchOffset = 0;
+        await Promise.all(
+          Array.from(
+            { length: Math.min(playbackWriteConcurrency, units.length) },
+            async () => {
+              while (true) {
+                const batchOffset = nextBatchOffset++;
+                if (batchOffset >= units.length) return;
+                const unit = units[batchOffset]!;
+                const unitIndex = unit.descriptor.unitIndex;
+                if (unitIndex < 0 || unitIndex >= manifest.unitCount) {
+                  throw new Error("播放资产分片索引超出清单范围。");
+                }
+                const fileName = `${String(unitIndex).padStart(6, "0")}.opus`;
+                const relativePath = `${basePath}/units/${fileName}`;
+                const fileHandle = await unitsDirectory.getFileHandle(fileName, { create: true });
+                const writable = await fileHandle.createWritable();
+                try {
+                  await writable.write(
+                    new Blob([new Uint8Array(unit.payload)], {
+                      type: "audio/ogg"
+                    })
+                  );
+                  await writable.close();
+                } catch (err) {
+                  await writable.abort().catch(() => undefined);
+                  throw err;
+                }
+                unitDescriptors[unitIndex] = {
+                  descriptor: unit.descriptor,
+                  relativePath
+                };
+              }
+            }
+          )
+        );
+      },
+      commit: async () => {
+        const finalizedUnits = unitDescriptors.map((unit) => {
+          if (!unit) {
+            throw new Error("播放资产分片数量与清单不一致。");
+          }
+          return unit;
+        });
+        await this.writeJson(`${basePath}/manifest.json`, {
+          storageSchemaVersion: 1,
+          manifest,
+          units: finalizedUnits
+        } satisfies LocalRepositoryPlaybackManifest);
+        await this.removePath(journalPath);
+        await this.touch();
+        return `${basePath}/manifest.json`;
+      },
+      abort
+    };
+  }
+
   async writePlaybackAsset(input: {
     manifest: PlaybackAssetManifest;
     units: Array<{ descriptor: AssetUnitDescriptor; payload: ArrayBuffer }>;
@@ -645,70 +775,17 @@ export class LocalRepository {
       throw new Error("播放资产分片数量与清单不一致。");
     }
     const basePath = this.getPlaybackAssetPath(input.manifest.assetId, input.manifest.profileId);
-    const existing = await this.readPlaybackAsset(
-      input.manifest.assetId,
-      input.manifest.profileId
-    );
-    if (existing && existing.units.length === input.manifest.unitCount) {
+    const writer = await this.beginPlaybackAssetWrite(input.manifest);
+    if (!writer) {
       return `${basePath}/manifest.json`;
     }
-    const journalId = `playback-${input.manifest.profileId}-${input.manifest.assetId}`;
-    const journalPath = `${localRepositoryDirectoryName}/tmp/${journalId}.json`;
-    await this.writeJson(journalPath, {
-      storageSchemaVersion: 1,
-      id: journalId,
-      kind: "playback-asset",
-      targetPath: basePath
-    } satisfies LocalRepositoryTempWrite);
-    const unitDescriptors: LocalRepositoryPlaybackUnit[] = new Array(input.units.length);
     try {
-      const unitsDirectory = await getDirectoryByParts(
-        this.root,
-        splitSafePath(`${basePath}/units`),
-        true
-      );
-      if (!unitsDirectory) throw new Error("无法创建播放分片目录。");
-
-      let nextUnitIndex = 0;
-      await Promise.all(
-        Array.from({ length: Math.min(playbackWriteConcurrency, input.units.length) }, async () => {
-          while (true) {
-            const unitIndex = nextUnitIndex++;
-            if (unitIndex >= input.units.length) return;
-            const unit = input.units[unitIndex]!;
-            const fileName = `${String(unit.descriptor.unitIndex).padStart(6, "0")}.opus`;
-            const relativePath = `${basePath}/units/${fileName}`;
-            const fileHandle = await unitsDirectory.getFileHandle(fileName, { create: true });
-            const writable = await fileHandle.createWritable();
-            try {
-              await writable.write(new Blob([new Uint8Array(unit.payload)], {
-                type: "audio/ogg"
-              }));
-              await writable.close();
-            } catch (err) {
-              await writable.abort().catch(() => undefined);
-              throw err;
-            }
-            unitDescriptors[unitIndex] = {
-              descriptor: unit.descriptor,
-              relativePath
-            };
-          }
-        })
-      );
-      await this.writeJson(`${basePath}/manifest.json`, {
-        storageSchemaVersion: 1,
-        manifest: input.manifest,
-        units: unitDescriptors
-      } satisfies LocalRepositoryPlaybackManifest);
-      await this.removePath(journalPath);
+      await writer.writeUnits(input.units);
+      return await writer.commit();
     } catch (error) {
-      await this.removeDirectory(basePath).catch(() => undefined);
-      await this.removePath(journalPath).catch(() => undefined);
+      await writer.abort();
       throw error;
     }
-    await this.touch();
-    return `${basePath}/manifest.json`;
   }
 
   getPlaybackAssetPath(assetId: string, profileId: string) {
@@ -1071,6 +1148,7 @@ async function listJsonFilesFromDirectory<T>(directory: FileSystemDirectoryHandl
       continue;
     }
     if (entry.kind === "directory") {
+      if (entry.name === "units") continue;
       records.push(...await listJsonFilesFromDirectory<T>(entry));
     }
   }

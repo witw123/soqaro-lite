@@ -1,4 +1,4 @@
-name: Release Apps (Desktop & Android)
+name: Release Apps
 
 on:
   push:
@@ -11,29 +11,34 @@ permissions:
 
 jobs:
   create-release:
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       release_id: ${{ steps.init-release.outputs.release_id }}
-      tag_name: ${{ steps.init-release.outputs.tag_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Extract Release Notes
+        run: node scripts/extract-changelog.mjs ${{ github.ref_name }} RELEASE_NOTES.md
 
       - name: Initialize GitHub Release
         id: init-release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG_NAME="${{ github.ref_name }}"
-          if [ -z "$TAG_NAME" ] || [ "$TAG_NAME" = "main" ]; then
-            TAG_NAME="v1.0.0"
+          if gh release view ${{ github.ref_name }} > /dev/null 2>&1; then
+            gh release delete ${{ github.ref_name }} --yes || true
           fi
-          if gh release view "$TAG_NAME" > /dev/null 2>&1; then
-            gh release delete "$TAG_NAME" --yes || true
-          fi
-          gh release create "$TAG_NAME" --title "Soqaro Lite $TAG_NAME" --generate-notes
-          RELEASE_ID=$(gh release view "$TAG_NAME" --json id -q .id)
+          gh release create ${{ github.ref_name }} --title "Soqaro ${{ github.ref_name }}" --notes-file RELEASE_NOTES.md
+          RELEASE_ID=$(gh release view ${{ github.ref_name }} --json id -q .id)
           echo "release_id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
-          echo "tag_name=$TAG_NAME" >> "$GITHUB_OUTPUT"
 
   release-desktop:
     needs: create-release
@@ -50,19 +55,19 @@ jobs:
 
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10.0.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
 
       - name: Install Rust Stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
@@ -70,10 +75,10 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev libsoup-3.0-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libasound2-dev
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Build Web
         run: |
@@ -81,7 +86,7 @@ jobs:
           pnpm --filter @soqaro/web build
 
       - name: Build Tauri Desktop App
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -89,78 +94,89 @@ jobs:
         with:
           projectPath: './apps/desktop/src-tauri'
           releaseId: ${{ needs.create-release.outputs.release_id }}
-          tagName: ${{ needs.create-release.outputs.tag_name }}
+          tagName: ${{ github.ref_name }}
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
 
   release-android:
     needs: create-release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10.0.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           java-version: '21'
           distribution: 'temurin'
           cache: 'gradle'
 
+      # Deliberately no `android-actions/setup-android` here. It unconditionally
+      # runs `sdkmanager tools`, and that legacy package is no longer published,
+      # so the action dies on the current ubuntu-24.04 image (which ships
+      # cmdline-tools 16.0) with "Failed to find package 'tools'". The runner
+      # image already provides the SDK at /usr/local/lib/android/sdk together
+      # with ANDROID_HOME / ANDROID_SDK_ROOT, and Gradle downloads any missing
+      # component on demand because the licences below are accepted.
       - name: Accept Android Licenses
         run: yes | sdkmanager --licenses || true
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
-
-      - name: Build Web Assets
-        run: |
-          pnpm --filter @soqaro/shared build
-          pnpm --filter @soqaro/web build
+        run: pnpm install --frozen-lockfile
 
       - name: Sync Capacitor Android
         run: |
           cd apps/mobile
           npx cap sync android
 
-      - name: Build Android APK
+      # The upload key lives in a repository secret, base64-encoded, so nothing
+      # signed-in is ever checked in. See docs/deploy/android-release.md.
+      - name: Decode Android signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::缺少签名密钥。请在仓库 Secrets 添加 ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD，步骤见 docs/deploy/android-release.md。未配置时不再回退到 debug 包——debug APK 无法作为正式发布件。"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r' | base64 -d > "$RUNNER_TEMP/soqaro-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/soqaro-release.jks" >> "$GITHUB_ENV"
+
+      - name: Resolve app version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: echo "ANDROID_VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Build Android APK
+        env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd apps/mobile/android
           chmod +x gradlew
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r' | base64 -d > "$RUNNER_TEMP/soqaro-lite-release.jks"
-            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/soqaro-lite-release.jks"
-            ./gradlew assembleRelease --stacktrace
-          else
-            ./gradlew assembleDebug --stacktrace
-          fi
+          ./gradlew assembleRelease --stacktrace
 
       - name: Prepare APK Asset
         run: |
           mkdir -p release-apk
-          APK_FILE=$(find apps/mobile/android/app/build/outputs/apk -name "*.apk" | head -n 1)
-          TAG_NAME="${{ needs.create-release.outputs.tag_name }}"
-          cp "$APK_FILE" "release-apk/Soqaro-Lite-Android-${TAG_NAME}.apk"
+          APK_FILE=$(find apps/mobile/android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          cp "$APK_FILE" release-apk/Soqaro-Android-${{ github.ref_name }}.apk
 
       - name: Upload Android APK to Release
+        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG_NAME="${{ needs.create-release.outputs.tag_name }}"
-          gh release upload "$TAG_NAME" "release-apk/Soqaro-Lite-Android-${TAG_NAME}.apk" --clobber
+          gh release upload ${{ github.ref_name }} release-apk/Soqaro-Android-${{ github.ref_name }}.apk --clobber

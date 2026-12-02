@@ -1,7 +1,7 @@
-﻿"use client";
+"use client";
 
 import type {
-  GuestSession,
+  AuthSession,
   NeteaseTrackCandidate,
   QqMusicTrackCandidate,
   RemoteTrackSourceRef,
@@ -21,8 +21,8 @@ type CapturedAudioGraph = {
 const capturedAudioGraphs = new WeakMap<HTMLAudioElement, CapturedAudioGraph>();
 
 export type UploadedTrack = {
-  file: File;
-  objectUrl: string;
+  file?: File;
+  objectUrl?: string;
   origin: "live-upload" | "netease-import" | "qqmusic-import" | "bilibili-import" | "alist-import";
 };
 
@@ -60,7 +60,7 @@ export type CapturedAudioStreamMode = CapturedAudioGraph["mode"];
 export async function buildTrackMeta(
   file: File,
   objectUrl: string,
-  session: GuestSession,
+  session: AuthSession,
   preparedAssets?: PreparedAudioAssets,
   source?: {
     type: TrackSourceType;
@@ -80,7 +80,7 @@ export async function buildTrackMeta(
     ? parsedEmbeddedMetadata
     : null;
   const durationMs = preparedAssets?.playbackAsset.durationMs
-    ?? embeddedMetadata?.durationMs
+    ?? parsedEmbeddedMetadata.durationMs
     ?? await readDuration(objectUrl);
   const title = truncateMetadataText(
     source?.metadata?.title
@@ -94,7 +94,7 @@ export async function buildTrackMeta(
   ) ?? "本地上传";
   const album = truncateMetadataText(source?.metadata?.album ?? embeddedMetadata?.album);
   const codec = truncateMetadataText(
-    embeddedMetadata?.codec
+    parsedEmbeddedMetadata.codec
       ?? file.type.split("/")[1]?.trim()
   );
   const sourceType = source?.type ?? "local_upload";
@@ -104,7 +104,7 @@ export async function buildTrackMeta(
     artist,
     album,
     durationMs,
-    bitrate: embeddedMetadata?.bitrate ?? null,
+    bitrate: parsedEmbeddedMetadata.bitrate ?? null,
     sizeBytes: file.size,
     codec,
     mimeType: file.type || null,

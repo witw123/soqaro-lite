@@ -2,6 +2,7 @@ import type { PlaybackMode } from "@soqaro/shared";
 import { create } from "zustand";
 import { invokeTauri, isTauriRuntime } from "@/lib/desktop/tauri";
 import { EQUALIZER_PRESETS, type EqualizerPresetId } from "../playback/audio-equalizer";
+import { getThemeProfile } from "./theme-profiles";
 
 export const appSettingsStorageKey = "soqaro-settings-v1";
 export const appSettingsChangeEvent = "soqaro-settings-change";
@@ -227,6 +228,14 @@ export const useAppSettingsStore = create<AppSettingsStoreState>((set) => ({
   }
 }));
 
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", (event) => {
+    if (!event.key || event.key === appSettingsStorageKey) {
+      useAppSettingsStore.setState({ settings: getAppSettings() });
+    }
+  });
+}
+
 export function useAppSettings<T = AppSettings>(selector?: (state: AppSettings) => T): T {
   return useAppSettingsStore((s) => (selector ? selector(s.settings) : (s.settings as unknown as T)));
 }
@@ -239,11 +248,17 @@ export function updateAppSettings(
   }>
 ) {
   const current = getAppSettings();
+  const mergedPlayback = { ...current.playback, ...patch.playback };
+  if (patch.playback?.fullyCachedPlayback === true && patch.playback.streamingOnlyPlayback === undefined) {
+    mergedPlayback.streamingOnlyPlayback = false;
+  } else if (patch.playback?.streamingOnlyPlayback === true && patch.playback.fullyCachedPlayback === undefined) {
+    mergedPlayback.fullyCachedPlayback = false;
+  }
   const next = normalizeSettings({
     ...current,
     ...patch,
     layout: { ...current.layout, ...patch.layout },
-    playback: { ...current.playback, ...patch.playback }
+    playback: mergedPlayback
   });
   if (typeof window !== "undefined") {
     window.localStorage.setItem(appSettingsStorageKey, JSON.stringify(next));
@@ -423,7 +438,7 @@ export function normalizeCustomLayoutSettings(value: unknown): CustomLayoutSetti
 }
 
 export function getCustomLayoutPageId(pathname: string | null): CustomLayoutPageId {
-  if (pathname === "/room" || pathname?.startsWith("/room/")) return "room";
+  if (pathname?.startsWith("/room/")) return "room";
   if (pathname?.startsWith("/app/discover")) return "discover";
   if (pathname?.startsWith("/app/playlists")) return "playlists";
   if (pathname?.startsWith("/app/favorites")) return "favorites";
@@ -513,21 +528,13 @@ export function applyAppTheme(preference: ThemePreference): ResolvedTheme {
   const resolved = resolveAppTheme(preference);
   if (typeof document !== "undefined") {
     const isDark = isDarkTheme(resolved);
+    const profile = getThemeProfile(resolved);
     document.documentElement.dataset.theme = resolved;
     document.documentElement.dataset.themeMode = isDark ? "dark" : "light";
+    document.documentElement.dataset.iconPack = profile.iconPack;
     document.documentElement.style.colorScheme = isDark ? "dark" : "light";
 
-    const metaThemeColors: Record<ResolvedTheme, string> = {
-      dark: "#0d0f12",
-      light: "#f6f7f8",
-      "sage-dark": "#141716",
-      "sage-light": "#f2f5f3",
-      obsidian: "#090a0c",
-      "midnight-dark": "#0a0f18",
-      "midnight-light": "#eef3f9",
-      paper: "#f5f2eb"
-    };
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", metaThemeColors[resolved] ?? "#0d0f12");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", profile.metaThemeColor);
   }
   return resolved;
 }

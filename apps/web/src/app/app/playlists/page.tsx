@@ -1,6 +1,6 @@
 import { PlaylistsLibraryPage } from "@/components/playlists";
 
-export const dynamic = "force-static";
+export const revalidate = 0;
 
 export default function PlaylistsPage() {
   return <PlaylistsLibraryPage />;

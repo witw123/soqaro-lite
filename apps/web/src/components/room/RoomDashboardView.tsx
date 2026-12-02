@@ -10,7 +10,6 @@ import type {
   PeerDiagnosticsSnapshot,
   PeerRecentEvent,
   RoomMemberPermissions,
-  RoomMediaConnectionState,
   RoomMember,
   RoomSnapshot,
   QqMusicTrackCandidate,
@@ -22,6 +21,7 @@ import { RoomImportProgressBar } from "./RoomImportProgressBar";
 import { RoomStage } from "./RoomStage";
 import { RoomPanelSkeleton } from "./RoomPanelSkeleton";
 import { RoomTabPanelPlaceholder, preloadRoomPanelChunks } from "./RoomTabPanelPlaceholder";
+import { LibraryTabPanel } from "./LibraryTabPanel";
 import { useProgressiveRoomLoading } from "./hooks/use-progressive-room-loading";
 import type { CachedLibraryTrack, UploadedTrack } from "@/features/library/audio-utils";
 import type { LocalStorageSummary } from "@/features/upload/use-track-uploads";
@@ -55,11 +55,8 @@ export type RoomDashboardViewProps = {
   uploadedTracks: Record<string, UploadedTrack>;
   localStorageSummary: LocalStorageSummary;
   playlists: Playlist[];
-  onCleanLocalStorage: () => Promise<void>;
-  onRefreshLocalStorage: () => Promise<void>;
   onImportCachedTrack: (track: CachedLibraryTrack) => Promise<void>;
   onSaveTrackToLocal: (track: TrackMeta) => Promise<void>;
-  onSavePlaylistFromQueue: (title: string) => Promise<void>;
   onLoadPlaylistIntoRoom: (playlistId: string) => Promise<void>;
   onImportNeteaseTrack: (track: NeteaseTrackCandidate) => Promise<void>;
   onImportQqMusicTrack: (track: QqMusicTrackCandidate) => Promise<void>;
@@ -67,15 +64,10 @@ export type RoomDashboardViewProps = {
   onImportNeteaseTracks: (tracks: NeteaseTrackCandidate[]) => Promise<void>;
   onImportQqMusicTracks: (tracks: QqMusicTrackCandidate[]) => Promise<void>;
   onImportBilibiliTracks?: (tracks: BilibiliTrackCandidate[]) => Promise<void>;
-  onUpdatePlaylistTitle: (playlistId: string, title: string) => Promise<void>;
-  onUpdatePlaylistTracks: (playlistId: string, trackIds: string[]) => Promise<void>;
   onUpdateRoom: (input: UpdateRoomRequest) => Promise<boolean>;
   onUpdateMemberPermissions: (memberId: string, permissions: RoomMemberPermissions) => Promise<boolean>;
   onRemoveMember: (memberId: string) => Promise<boolean>;
   onDeletePlaylist: (playlistId: string) => Promise<void>;
-  connectedPeersCount: number;
-  mediaConnectionState: RoomMediaConnectionState;
-  mediaConnectedPeersCount: number;
   peerDiagnostics: PeerDiagnosticsSnapshot[];
   peerRecentEvents: PeerRecentEvent[];
   localMemberState: LocalMemberPanelState | null;
@@ -112,7 +104,6 @@ type RoomLayoutProps = RoomDashboardViewProps & {
   canManageLibrary: boolean;
   canAddToQueue: boolean;
   currentSourcePeerId: string | null;
-  membershipNow: number;
 };
 
 const tabConfigs: Array<{ id: ManagementTabId; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -122,9 +113,6 @@ const tabConfigs: Array<{ id: ManagementTabId; label: string; icon: React.Compon
   { id: "members", label: "成员", icon: UsersIcon }
 ];
 
-const LibraryTabPanel = dynamic(() => import("./LibraryTabPanel").then((mod) => mod.LibraryTabPanel), {
-  loading: RoomTabPanelPlaceholder
-});
 const SearchTabPanel = dynamic(() => import("./SearchTabPanel").then((mod) => mod.SearchTabPanel), {
   loading: RoomTabPanelPlaceholder
 });
@@ -136,25 +124,18 @@ const MembersTabPanel = dynamic(() => import("./MembersTabPanel").then((mod) => 
 });
 
 function RoomDashboardViewBase(props: RoomDashboardViewProps) {
-  const [membershipNow, setMembershipNow] = useState(() => Date.now());
   const currentSourcePeerId = resolveCurrentSourcePeerId(props.roomSnapshot, props.roomSnapshot.room.playback);
   const currentRoomPermissions = getCurrentRoomMemberPermissions(props.roomSnapshot, props.activeSession?.userId);
   const isHost = isRoomHost(props.roomSnapshot, props.activeSession?.userId);
   const canManageLibrary = currentRoomPermissions?.library === true;
   const canAddToQueue = currentRoomPermissions?.queue === true;
 
-  useEffect(() => {
-    const timer = window.setInterval(() => setMembershipNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
   const layoutProps: RoomLayoutProps = {
     ...props,
     isHost,
     canManageLibrary,
     canAddToQueue,
-    currentSourcePeerId,
-    membershipNow
+    currentSourcePeerId
   };
 
   return <InteractiveRoomLayout {...layoutProps} />;
@@ -163,12 +144,12 @@ function RoomDashboardViewBase(props: RoomDashboardViewProps) {
 function InteractiveRoomLayout(props: RoomLayoutProps) {
   const { stageReady, panelsReady } = useProgressiveRoomLoading();
   const [activeTab, setActiveTab] = useState<ManagementTabId>("library");
+  const { onDiagnosticsVisibilityChange, onTabChange } = props;
 
-  // 四个 tab 面板迟早都会被点到:空闲时预取 chunk,让首次切换无需加载占位。
+  // 非默认 tab 面板迟早会被点到:空闲时预取 chunk,让首次切换无需加载占位。
   useEffect(
     () =>
       preloadRoomPanelChunks([
-        () => import("./LibraryTabPanel"),
         () => import("./SearchTabPanel"),
         () => import("./LocalStorageTabPanel"),
         () => import("./MembersTabPanel")
@@ -177,9 +158,9 @@ function InteractiveRoomLayout(props: RoomLayoutProps) {
   );
   const handleTabChange = useCallback((tab: ManagementTabId) => {
     setActiveTab(tab);
-    if (tab !== "members") props.onDiagnosticsVisibilityChange?.(false);
-    props.onTabChange?.(tab);
-  }, [props]);
+    if (tab !== "members") onDiagnosticsVisibilityChange?.(false);
+    onTabChange?.(tab);
+  }, [onDiagnosticsVisibilityChange, onTabChange]);
   const handleTabKeyDown = useCallback((event: KeyboardEvent<HTMLButtonElement>, tab: ManagementTabId) => {
     const direction = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (!direction) return;
@@ -211,8 +192,6 @@ function InteractiveRoomLayout(props: RoomLayoutProps) {
             <RoomControlHeader
               isMobile
               roomSnapshot={props.roomSnapshot}
-              mediaConnectionState={props.mediaConnectionState}
-              currentTrack={props.currentTrack}
               host={props.host}
               canDeleteRoom={props.canDeleteRoom}
               canDisbandRoom={props.canDisbandRoom}
@@ -325,8 +304,6 @@ function RoomManagementContent(props: RoomLayoutProps & { activeTab: ManagementT
         canManageLibrary={props.canManageLibrary}
         currentRoomId={props.roomSnapshot.room.id}
         localStorageSummary={props.localStorageSummary}
-        onCleanLocalStorage={props.onCleanLocalStorage}
-        onDeletePlaylist={props.onDeletePlaylist}
         onImportBilibiliTrack={props.onImportBilibiliTrack}
         onImportBilibiliTracks={props.onImportBilibiliTracks}
         onImportCachedTrack={props.onImportCachedTrack}
@@ -335,10 +312,6 @@ function RoomManagementContent(props: RoomLayoutProps & { activeTab: ManagementT
         onImportQqMusicTrack={props.onImportQqMusicTrack}
         onImportQqMusicTracks={props.onImportQqMusicTracks}
         onLoadPlaylistIntoRoom={props.onLoadPlaylistIntoRoom}
-        onRefreshLocalStorage={props.onRefreshLocalStorage}
-        onSavePlaylistFromQueue={props.onSavePlaylistFromQueue}
-        onUpdatePlaylistTitle={props.onUpdatePlaylistTitle}
-        onUpdatePlaylistTracks={props.onUpdatePlaylistTracks}
         playlists={props.playlists}
         roomPlaylists={props.roomSnapshot.playlists}
         tracks={props.roomSnapshot.tracks}
@@ -346,7 +319,24 @@ function RoomManagementContent(props: RoomLayoutProps & { activeTab: ManagementT
       />
     );
   }
-  return <MembersTabPanel members={props.roomSnapshot.room.members} now={props.membershipNow} peerDiagnostics={props.peerDiagnostics} peerRecentEvents={props.peerRecentEvents} localMemberState={props.localMemberState} playbackStatus={props.roomSnapshot.room.playback.status} sourceSessionId={props.roomSnapshot.room.playback.sourceSessionId} sourcePeerId={props.currentSourcePeerId} iceConfigSource={props.iceConfigSource} iceConfigStatus={props.iceConfigStatus} activeSessionId={props.activeSession?.userId ?? null} isHost={props.isHost} onUpdateMemberPermissions={props.onUpdateMemberPermissions} onRemoveMember={props.onRemoveMember} onDiagnosticsVisibilityChange={props.onDiagnosticsVisibilityChange} />;
+  return (
+    <MembersTabPanel
+      members={props.roomSnapshot.room.members}
+      peerDiagnostics={props.peerDiagnostics}
+      peerRecentEvents={props.peerRecentEvents}
+      localMemberState={props.localMemberState}
+      playbackStatus={props.roomSnapshot.room.playback.status}
+      sourceSessionId={props.roomSnapshot.room.playback.sourceSessionId}
+      sourcePeerId={props.currentSourcePeerId}
+      iceConfigSource={props.iceConfigSource}
+      iceConfigStatus={props.iceConfigStatus}
+      activeSessionId={props.activeSession?.userId ?? null}
+      isHost={props.isHost}
+      onUpdateMemberPermissions={props.onUpdateMemberPermissions}
+      onRemoveMember={props.onRemoveMember}
+      onDiagnosticsVisibilityChange={props.onDiagnosticsVisibilityChange}
+    />
+  );
 }
 
 export function buildRoomStageProps(
@@ -364,9 +354,6 @@ export function buildRoomStageProps(
     canDeleteRoom: props.canDeleteRoom,
     canDisbandRoom: props.canDisbandRoom,
     currentSourceOwnerNickname: props.currentSourceOwnerNickname,
-    mediaConnectionState: props.mediaConnectionState,
-    mediaConnectedPeersCount: props.mediaConnectedPeersCount,
-    iceConfigSource: props.iceConfigSource,
     onUpdateRoom: props.onUpdateRoom,
     onCopyJoinCode: props.onCopyJoinCode,
     onShareRoom: props.onShareRoom,

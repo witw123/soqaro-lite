@@ -1,13 +1,6 @@
-"use client";
-
-import { RoomsHomePage } from "@/components/room-home";
-import { AppRouteShell } from "@/components/shell";
+import { redirect } from "next/navigation";
 
 export default function HomePage() {
-  return (
-    <AppRouteShell>
-      <RoomsHomePage showSidebar={false} />
-    </AppRouteShell>
-  );
+  redirect("/app");
 }
 

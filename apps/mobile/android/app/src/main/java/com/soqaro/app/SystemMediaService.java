@@ -10,7 +10,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
@@ -23,9 +25,6 @@ import android.support.v4.media.session.PlaybackStateCompat;
 
 import androidx.core.app.NotificationCompat;
 
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -40,9 +39,9 @@ import java.util.concurrent.Executors;
  * while active in a room or playing media, avoiding WebSocket/WebRTC disconnections.
  */
 public class SystemMediaService extends Service {
-    private static final String CHANNEL_ID = "soqaro_lite_media";
+    private static final String CHANNEL_ID = "soqaro_media";
     private static final int NOTIFICATION_ID = 42;
-    private static final String ACTION_MEDIA_COMMAND = "top.witw.soqaro.lite.SYSTEM_MEDIA_COMMAND";
+    private static final String ACTION_MEDIA_COMMAND = "com.soqaro.app.SYSTEM_MEDIA_COMMAND";
 
     private MediaSessionCompat session;
     private final ExecutorService imageExecutor = Executors.newSingleThreadExecutor();
@@ -64,6 +63,41 @@ public class SystemMediaService extends Service {
     private long positionMs;
     private BroadcastReceiver commandReceiver;
 
+    private AudioManager audioManager;
+    private AudioFocusRequest audioFocusRequest;
+    private boolean hasAudioFocus;
+    private boolean transientlyLostFocus;
+    private boolean focusSuppressedByLoss;
+    private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener = focusChange -> {
+        switch (focusChange) {
+            case AudioManager.AUDIOFOCUS_LOSS:
+                hasAudioFocus = false;
+                focusSuppressedByLoss = true;
+                transientlyLostFocus = false;
+                abandonAudioFocus();
+                emit("localInterrupt", null, null);
+                break;
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT:
+                hasAudioFocus = false;
+                transientlyLostFocus = true;
+                // Keep focus registration active so Android delivers AUDIOFOCUS_GAIN
+                // when notifications, voice messages, or calls finish.
+                emit("localInterrupt", null, null);
+                break;
+            case AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK:
+                emit("localDuck", null, null);
+                break;
+            case AudioManager.AUDIOFOCUS_GAIN:
+                hasAudioFocus = true;
+                transientlyLostFocus = false;
+                focusSuppressedByLoss = false;
+                emit("localResume", null, null);
+                break;
+            default:
+                break;
+        }
+    };
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -73,6 +107,8 @@ public class SystemMediaService extends Service {
         session.setCallback(new MediaSessionCompat.Callback() {
             @Override
             public void onPlay() {
+                focusSuppressedByLoss = false;
+                transientlyLostFocus = false;
                 emit("play", null, null);
             }
 
@@ -149,9 +185,35 @@ public class SystemMediaService extends Service {
                 durationMs = intent.getLongExtra("durationMs", 0L);
                 loadArtwork();
             }
+            boolean wasPlaying = isPlaying;
+            boolean restoreAudioFocus = intent.getBooleanExtra("restoreAudioFocus", false);
             if (intent.hasExtra("isPlaying")) {
                 isPlaying = intent.getBooleanExtra("isPlaying", false);
                 positionMs = intent.getLongExtra("positionMs", 0L);
+            }
+            if ((!wasPlaying && isPlaying) || restoreAudioFocus) {
+                focusSuppressedByLoss = false;
+                transientlyLostFocus = false;
+            }
+            if (isPlaying) {
+                if (!focusSuppressedByLoss && !transientlyLostFocus) {
+                    requestAudioFocus();
+                    if (restoreAudioFocus && hasAudioFocus) {
+                        emit("localResume", null, null);
+                    }
+                }
+            } else {
+                focusSuppressedByLoss = false;
+                transientlyLostFocus = false;
+                abandonAudioFocus();
+            }
+        } else {
+            if (isPlaying) {
+                if (!focusSuppressedByLoss && !transientlyLostFocus) {
+                    requestAudioFocus();
+                }
+            } else {
+                abandonAudioFocus();
             }
         }
         try {
@@ -217,6 +279,54 @@ public class SystemMediaService extends Service {
         wifiLock = null;
     }
 
+    private void requestAudioFocus() {
+        if (hasAudioFocus) return;
+        try {
+            if (audioManager == null) {
+                audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            }
+            if (audioManager == null) return;
+            int result;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest == null) {
+                    AudioAttributes attributes = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build();
+                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                            .setAudioAttributes(attributes)
+                            .setAcceptsDelayedFocusGain(true)
+                            .setOnAudioFocusChangeListener(audioFocusChangeListener, mainHandler)
+                            .build();
+                }
+                result = audioManager.requestAudioFocus(audioFocusRequest);
+            } else {
+                result = audioManager.requestAudioFocus(
+                        audioFocusChangeListener,
+                        AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN
+                );
+            }
+            hasAudioFocus = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void abandonAudioFocus() {
+        if (!hasAudioFocus) return;
+        try {
+            if (audioManager != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                    audioManager.abandonAudioFocusRequest(audioFocusRequest);
+                } else {
+                    audioManager.abandonAudioFocus(audioFocusChangeListener);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        hasAudioFocus = false;
+    }
+
     @Override
     public IBinder onBind(Intent intent) {
         return null;
@@ -232,6 +342,7 @@ public class SystemMediaService extends Service {
 
     @Override
     public void onDestroy() {
+        abandonAudioFocus();
         releaseLocks();
         if (commandReceiver != null) {
             unregisterReceiver(commandReceiver);
@@ -301,36 +412,13 @@ public class SystemMediaService extends Service {
     }
 
     private Bitmap decodeArtwork(String url) {
-        try {
-            if (url.startsWith("data:")) {
-                int comma = url.indexOf(',');
-                if (comma < 0) return null;
-                byte[] bytes = android.util.Base64.decode(
-                        url.substring(comma + 1), android.util.Base64.DEFAULT);
-                return BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-            }
-            if (url.startsWith("blob:")) {
-                // Blob URLs live inside the webview and are unreachable natively.
-                return null;
-            }
-            HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
-            connection.setConnectTimeout(3000);
-            connection.setReadTimeout(3000);
-            InputStream input = connection.getInputStream();
-            try {
-                return BitmapFactory.decodeStream(input);
-            } finally {
-                input.close();
-            }
-        } catch (Exception error) {
-            return null;
-        }
+        return SafeImageLoader.loadBitmap(url);
     }
 
     private Notification buildNotification() {
         boolean hasTrack = !currentTitle.isEmpty();
         String title = hasTrack ? currentTitle : (roomName.isEmpty() ? getString(R.string.app_name) : roomName);
-        String text = hasTrack ? subtitle() : "正在后台保持房间连接 · 点击返回";
+        String text = hasTrack ? subtitle() : "正在后台保持房间连接 点击返回";
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
