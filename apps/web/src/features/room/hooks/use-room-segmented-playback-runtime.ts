@@ -513,7 +513,6 @@ export function useRoomSegmentedPlaybackRuntime(input: {
 
     let cancelled = false;
     const loudnessController = new AbortController();
-    const httpMediaController = new AbortController();
     // Do not flip an already-resolved key back to "checking". That briefly
     // cleared the source media fanout on every redundant effect re-run.
     setLocalAudioResolution((current) => {
@@ -540,11 +539,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
         // listeners can stream directly over HTTP without WebRTC NAT issues.
         void uploadRoomTrackMedia(roomId, track.id, resolvedFile);
       } else if (!resolvedFile && roomId && !input.isCurrentSource) {
-        resolvedFile = await fetchRoomTrackMediaWithRetry(
-          roomId,
-          track.id,
-          httpMediaController.signal
-        );
+        resolvedFile = await fetchRoomTrackMediaWithRetry(roomId, track.id);
         if (cancelled) return;
       }
 
@@ -581,7 +576,6 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     return () => {
       cancelled = true;
       loudnessController.abort();
-      httpMediaController.abort();
     };
   }, [
     // currentTrack identity is stabilized by resolveStableCurrentTrack; keep it

@@ -1,4 +1,4 @@
-import { Body, BadRequestException, Controller, Delete, Get, Headers, Ip, NotFoundException, Optional, Query, Patch, Param, Post, Put, Req, Res, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
+import { Body, BadRequestException, Controller, Delete, Get, Headers, Ip, Logger, NotFoundException, Optional, Query, Patch, Param, Post, Put, Req, Res, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import type { Request, Response } from "express";
 import {
   batchDeleteTracksRequestSchema,
@@ -35,6 +35,8 @@ import { RoomMediaCacheService } from "./services/room-media-cache.service";
 
 @Controller("v1/rooms")
 export class RoomController {
+  private readonly logger = new Logger(RoomController.name);
+
   constructor(
     private readonly roomService: RoomService,
     private readonly roomRealtimePublisher: RoomRealtimePublisher,
@@ -664,9 +666,10 @@ export class RoomController {
     @Headers("content-type") contentType: string | undefined,
     @Req() request: Request
   ) {
-    await this.getCurrentUserId(sessionToken);
+    const userId = await this.getCurrentUserId(sessionToken);
     try {
       const saved = await this.roomMediaCache.saveMediaStream(roomId, trackId, request, contentType);
+      this.logger.log(`media.uploaded room=${roomId} track=${trackId} user=${userId} bytes=${saved.sizeBytes} type=${saved.contentType}`);
       return { ok: true, ...saved };
     } catch (error) {
       throw new BadRequestException(error instanceof Error ? error.message : "Failed to save track media.");
@@ -681,11 +684,13 @@ export class RoomController {
     @Headers("range") rangeHeader: string | undefined,
     @Res() response: Response
   ) {
-    await this.getCurrentUserId(sessionToken);
+    const userId = await this.getCurrentUserId(sessionToken);
     const info = this.roomMediaCache.getMediaInfo(roomId, trackId);
     if (!info) {
+      this.logger.warn(`media.stream.miss room=${roomId} track=${trackId} user=${userId}`);
       throw new NotFoundException("Room track media not uploaded yet.");
     }
+    this.logger.log(`media.stream.hit room=${roomId} track=${trackId} user=${userId} bytes=${info.sizeBytes} range=${rangeHeader ?? "full"}`);
 
     response.setHeader("Accept-Ranges", "bytes");
     response.setHeader("Content-Type", info.contentType);
