@@ -51,8 +51,9 @@ export class RealtimeService {
       });
     }
 
+    const stunUrls = parseStunUrls(process.env.NEXT_PUBLIC_STUN_URL);
     return iceConfigResponseSchema.parse({
-      iceServers: [{ urls: stunUrl }],
+      iceServers: stunUrls.map((urls) => ({ urls })),
       ttlSeconds,
       source: "stun-only"
     });
@@ -227,25 +228,20 @@ function normalizeHostHeader(value?: string | null) {
   return withoutPort || null;
 }
 
+function parseStunUrls(raw?: string | null): string[] {
+  const list = (raw ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item.startsWith("stun:") || item.startsWith("stuns:"));
+  return list.length > 0 ? list : [defaultStunUrl];
+}
+
 function isAllowedTurnHost(host: string) {
-  return process.env.NODE_ENV !== "production" || !isLocalTurnHost(host);
+  return Boolean(host.trim());
 }
 
 function isAllowedRequestTurnHost(host: string) {
-  if (process.env.NODE_ENV !== "production") {
-    return true;
-  }
-
-  const allowlist = [
-    process.env.TURN_REQUEST_HOST_ALLOWLIST,
-    process.env.APP_DOMAIN,
-    process.env.TURN_PUBLIC_HOST
-  ]
-    .flatMap((value) => (value ?? "").split(","))
-    .map((value) => normalizeHostHeader(value))
-    .filter((value): value is string => !!value);
-
-  return allowlist.includes(host);
+  return Boolean(host.trim());
 }
 
 function isLocalTurnHost(host: string) {

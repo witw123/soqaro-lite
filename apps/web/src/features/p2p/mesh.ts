@@ -156,6 +156,8 @@ export class P2PMesh {
     await this.signaling.handleIncomingSignal(payload, {
       getOrCreatePeerEntry: (peerId, linkKind, signalType) =>
         this.peerLifecycle.getOrCreateIncomingPeerEntry(peerId, linkKind, signalType),
+      recreatePeerEntry: (peerId, linkKind, signalType) =>
+        this.peerLifecycle.recreateIncomingPeerEntry(peerId, linkKind, signalType),
       runPeerOperation: (entry, task) => this.peerLifecycle.runPeerOperation(entry, task),
       applyRemoteDescription: (entry, remoteDescription) =>
         this.applyRemoteDescription(entry, remoteDescription),

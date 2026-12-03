@@ -863,6 +863,18 @@ export class PeerConnectionLifecycleManager {
     }
   }
 
+  async recreateIncomingPeerEntry(
+    peerId: string,
+    linkKind: PeerLinkKind = "data",
+    signalType?: SignalType
+  ): Promise<PeerEntry | null> {
+    const existing = this.peerConnections.get(peerId, linkKind);
+    if (existing) {
+      this.releasePeer(peerId, existing);
+    }
+    return this.getOrCreateIncomingPeerEntry(peerId, linkKind, signalType);
+  }
+
   runPeerOperation<T>(entry: PeerEntry, task: () => Promise<T>) {
     return enqueuePeerOperation(entry, task);
   }

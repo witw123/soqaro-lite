@@ -40,6 +40,11 @@ type IncomingSignalHandlers<TEntry extends SignalPeerEntry> = {
     linkKind?: PeerLinkKind,
     signalType?: SignalType
   ) => Promise<TEntry | null>;
+  recreatePeerEntry?: (
+    peerId: string,
+    linkKind?: PeerLinkKind,
+    signalType?: SignalType
+  ) => Promise<TEntry | null>;
   runPeerOperation: <T>(entry: TEntry, task: () => Promise<T>) => Promise<T | undefined>;
   applyRemoteDescription: (
     entry: TEntry,
@@ -254,19 +259,36 @@ export class SignalingTransport {
           await entry.connection.setLocalDescription({ type: "rollback" });
         }
 
-        await handlers.applyRemoteDescription(entry, remoteDescription);
-        entry.lastSignalProgressAtMs = (handlers.nowMs ?? Date.now)();
-        await handlers.flushPendingCandidates(entry);
-        const answer = await entry.connection.createAnswer();
-        await entry.connection.setLocalDescription(answer);
+        let activeEntry = entry;
+        try {
+          await handlers.applyRemoteDescription(activeEntry, remoteDescription);
+        } catch (error) {
+          if (!handlers.recreatePeerEntry || !isRecoverableRemoteOfferMismatchError(error)) {
+            throw error;
+          }
+          const recreated = await handlers.recreatePeerEntry(
+            payload.fromPeerId,
+            linkKind,
+            "offer"
+          );
+          if (!recreated) {
+            return;
+          }
+          activeEntry = recreated;
+          await handlers.applyRemoteDescription(activeEntry, remoteDescription);
+        }
+        activeEntry.lastSignalProgressAtMs = (handlers.nowMs ?? Date.now)();
+        await handlers.flushPendingCandidates(activeEntry);
+        const answer = await activeEntry.connection.createAnswer();
+        await activeEntry.connection.setLocalDescription(answer);
         this.send(
           payload.fromPeerId,
           "answer",
           toSessionDescriptionPayload(answer),
           linkKind,
-          entry.connectionGeneration
+          activeEntry.connectionGeneration
         );
-        entry.lastSignalProgressAtMs = (handlers.nowMs ?? Date.now)();
+        activeEntry.lastSignalProgressAtMs = (handlers.nowMs ?? Date.now)();
       });
       return;
     }
@@ -498,6 +520,15 @@ export function toIceCandidateInit(
     usernameFragment:
       typeof payload.usernameFragment === "string" ? payload.usernameFragment : undefined
   };
+}
+
+export function isRecoverableRemoteOfferMismatchError(error: unknown) {
+  const name = error instanceof Error ? error.name : "";
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return (
+    name === "InvalidAccessError" ||
+    /order of m-lines|m-lines in subsequent offer|failed to set remote offer sdp/i.test(message)
+  );
 }
 
 export function shouldIgnoreStaleAnswerError(
