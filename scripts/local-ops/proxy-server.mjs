@@ -14,6 +14,12 @@ function isBackendPath(urlPath) {
 }
 
 export function startReverseProxy({ listenPort, apiPort, webPort }) {
+  const activeSockets = new Set();
+  const trackSocket = (socket) => {
+    activeSockets.add(socket);
+    socket.once("close", () => activeSockets.delete(socket));
+  };
+
   const server = http.createServer((req, res) => {
     const reqUrl = req.url ?? "/";
     const targetPort = isBackendPath(reqUrl) ? apiPort : webPort;
@@ -55,7 +61,10 @@ export function startReverseProxy({ listenPort, apiPort, webPort }) {
     req.pipe(proxyReq);
   });
 
+  server.on("connection", trackSocket);
+
   server.on("upgrade", (req, clientSocket, head) => {
+    trackSocket(clientSocket);
     const reqUrl = req.url ?? "/";
     const targetPort = isBackendPath(reqUrl) ? apiPort : webPort;
 
@@ -73,10 +82,13 @@ export function startReverseProxy({ listenPort, apiPort, webPort }) {
       upstreamSocket.pipe(clientSocket);
       clientSocket.pipe(upstreamSocket);
     });
+    trackSocket(upstreamSocket);
 
     upstreamSocket.on("error", () => clientSocket.destroy());
     clientSocket.on("error", () => upstreamSocket.destroy());
   });
+
+  server._activeSockets = activeSockets;
 
   return new Promise((resolve, reject) => {
     server.on("error", reject);
@@ -87,7 +99,28 @@ export function startReverseProxy({ listenPort, apiPort, webPort }) {
 export function closeHttpServer(server) {
   if (!server) return Promise.resolve();
   return new Promise((resolve) => {
-    server.close(() => resolve());
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    const timer = setTimeout(finish, 1500);
+    timer.unref?.();
+
+    server.close(() => {
+      clearTimeout(timer);
+      finish();
+    });
+
+    if (server._activeSockets) {
+      for (const socket of server._activeSockets) {
+        try {
+          socket.destroy();
+        } catch {}
+      }
+      server._activeSockets.clear();
+    }
     server.closeAllConnections?.();
   });
 }

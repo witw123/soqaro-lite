@@ -83,6 +83,13 @@ async function main() {
   }
 
   console.log("[build:exe] 2/6 准备便携运行时目录...");
+  const existingDataDir = path.join(portableDir, "data");
+  const backupDataDir = path.join(releaseDir, ".tmp-preserved-data");
+  const hasExistingData = existsSync(existingDataDir);
+  if (hasExistingData) {
+    rmSync(backupDataDir, { recursive: true, force: true });
+    cpSync(existingDataDir, backupDataDir, { recursive: true });
+  }
   rmSync(portableDir, { recursive: true, force: true });
   mkdirSync(appDir, { recursive: true });
   mkdirSync(runtimeDir, { recursive: true });
@@ -291,6 +298,10 @@ async function main() {
 
   rmSync(payloadZipPath, { force: true });
   rmSync(tmpSfxCsPath, { force: true });
+  if (hasExistingData && existsSync(backupDataDir)) {
+    cpSync(backupDataDir, existingDataDir, { recursive: true });
+    rmSync(backupDataDir, { recursive: true, force: true });
+  }
 
   console.log("");
   console.log("==================================================");

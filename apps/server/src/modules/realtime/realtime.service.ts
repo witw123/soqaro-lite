@@ -51,10 +51,6 @@ export class RealtimeService {
       });
     }
 
-    if (process.env.NODE_ENV === "production") {
-      throw new Error("TURN is required to build ICE config in production.");
-    }
-
     return iceConfigResponseSchema.parse({
       iceServers: [{ urls: stunUrl }],
       ttlSeconds,
