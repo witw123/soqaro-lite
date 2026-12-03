@@ -18,10 +18,14 @@ import { useActiveSession } from "@/features/session/use-session-identity";
 export function StorageRootGate({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const activeSession = useActiveSession();
-  // Only the signed-in app needs a storage root. An anonymous visitor browses
-  // the room directory without answering a directory prompt first; the gate
-  // comes up when the session arrives and drops away again on sign-out.
-  const required = Boolean(activeSession) && /^\/(app|rooms|room)(\/|$)/.test(pathname ?? "");
+  const native = hasNativeStorage();
+  // Mobile browsers and LAN HTTP origins do not expose the File System Access
+  // directory picker; let them enter directly and fall back to browser storage.
+  const canAuthorizeDirectory = native || supportsLocalAudioDirectory();
+  const required =
+    canAuthorizeDirectory &&
+    Boolean(activeSession) &&
+    /^\/(app|rooms|room)(\/|$)/.test(pathname ?? "");
   const [ready, setReady] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [busy, setBusy] = useState(true);
@@ -59,7 +63,6 @@ export function StorageRootGate({ children }: { children: ReactNode }) {
   }, []);
 
   if (!required || ready) return children;
-  const native = hasNativeStorage();
   const authorize = async () => {
     setBusy(true);
     setError(null);
