@@ -450,7 +450,7 @@ export class RoomRecordRepository {
    */
   private async listPersistedRecords(options: { onlyPlaying?: boolean } = {}) {
     const playbackFilter = options.onlyPlaying
-      ? { playback: { path: ["status"], equals: "playing" } }
+      ? { playback: { path: "$.status", equals: "playing" } }
       : undefined;
 
     const probeRows = await this.prisma.roomState.findMany({

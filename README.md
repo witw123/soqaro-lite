@@ -37,6 +37,9 @@ pnpm start:local -- --build
 
 # 开发模式（热更新 + 运维控制台）
 pnpm dev:local
+
+# 打包 Windows 单文件一键启动 .exe 与绿色便携目录（目标电脑免装 Node.js / pnpm）
+pnpm build:exe
 ```
 
 ## 局域网共用

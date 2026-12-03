@@ -593,6 +593,7 @@
       el("btnStart").disabled = busy || status.state === "running";
       el("btnStop").disabled = busy || status.state === "stopped";
       el("btnRestart").disabled = busy;
+      el("btnRebuild").style.display = status.portable ? "none" : "";
       el("btnRebuild").disabled = busy;
 
       const errBanner = el("errorBanner");

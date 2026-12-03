@@ -64,18 +64,44 @@ public class LocalStoragePlugin extends Plugin {
             Uri uri = rawUrl != null ? Uri.parse(rawUrl) : null;
             String scheme = uri != null ? uri.getScheme() : null;
             String host = uri != null ? uri.getHost() : null;
-            boolean isDebuggable = (getContext().getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
-            boolean isTrustedProd = "https".equalsIgnoreCase(scheme) && "soqaro.witw.top".equalsIgnoreCase(host);
-            boolean isTrustedDebug = isDebuggable
-                && ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
-                && host != null
-                && (host.equalsIgnoreCase("localhost") || host.equals("127.0.0.1") || host.equals("10.0.2.2"));
-            if (!isTrustedProd && !isTrustedDebug) {
+            boolean isAllowedScheme = "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
+            boolean isTrustedHost = host != null && isAllowedScheme && (
+                "https".equalsIgnoreCase(scheme)
+                || host.equalsIgnoreCase("localhost")
+                || host.equals("127.0.0.1")
+                || host.equals("10.0.2.2")
+                || host.endsWith(".local")
+                || host.endsWith(".lan")
+                || host.endsWith(".ts.net")
+                || isPrivateOrVirtualLanIp(host)
+            );
+            if (!isTrustedHost) {
                 call.reject("Storage is only available to Soqaro");
                 return;
             }
             runOperation(call);
         });
+    }
+
+    private static boolean isPrivateOrVirtualLanIp(String host) {
+        String[] parts = host.split("\\.");
+        if (parts.length != 4) return false;
+        try {
+            int a = Integer.parseInt(parts[0]);
+            int b = Integer.parseInt(parts[1]);
+            int c = Integer.parseInt(parts[2]);
+            int d = Integer.parseInt(parts[3]);
+            if (a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255) {
+                return false;
+            }
+            if (a == 10) return true;
+            if (a == 192 && b == 168) return true;
+            if (a == 172 && b >= 16 && b <= 31) return true;
+            if (a == 100 && b >= 64 && b <= 127) return true;
+            return false;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
     }
 
     private void runOperation(PluginCall call) {

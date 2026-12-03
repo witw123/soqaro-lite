@@ -12,9 +12,22 @@ export const EDITABLE_PROVIDERS = [
   { key: "KUWO", label: "酷我音乐" }
 ];
 
-export function ensureEnvFile(rootDir) {
-  const envPath = path.join(rootDir, ".env");
+export function resolveRuntimePaths(rootDir) {
+  const isPortable = process.env.SOQARO_PORTABLE === "1";
+  const dataDir = process.env.SOQARO_DATA_DIR
+    ? path.resolve(process.env.SOQARO_DATA_DIR)
+    : isPortable
+      ? path.resolve(rootDir, "..", "data")
+      : rootDir;
+  const envPath = path.join(dataDir, ".env");
   const examplePath = path.join(rootDir, ".env.example");
+  const templateDbPath = path.join(rootDir, "template.db");
+  return { isPortable, dataDir, envPath, examplePath, templateDbPath };
+}
+
+export function ensureEnvFile(rootDir) {
+  const { dataDir, envPath, examplePath } = resolveRuntimePaths(rootDir);
+  mkdirSync(dataDir, { recursive: true });
   if (!existsSync(envPath) && existsSync(examplePath)) {
     let content = readFileSync(examplePath, "utf8");
     content = content
@@ -29,7 +42,7 @@ export function ensureEnvFile(rootDir) {
 }
 
 export function loadEnvFile(rootDir) {
-  const envPath = path.join(rootDir, ".env");
+  const { envPath } = resolveRuntimePaths(rootDir);
   const parsed = {};
   if (!existsSync(envPath)) {
     return parsed;
@@ -55,7 +68,7 @@ export function loadEnvFile(rootDir) {
 
 export function updateEnvValues(rootDir, updates) {
   ensureEnvFile(rootDir);
-  const envPath = path.join(rootDir, ".env");
+  const { envPath } = resolveRuntimePaths(rootDir);
   const raw = existsSync(envPath) ? readFileSync(envPath, "utf8") : "";
   const lines = raw.split(/\r?\n/);
   const remaining = new Map(Object.entries(updates));
@@ -147,12 +160,18 @@ export function getLanIpv4Addresses() {
 }
 
 export function getSqliteDbInfo(rootDir) {
+  const { isPortable, dataDir } = resolveRuntimePaths(rootDir);
   const env = loadEnvFile(rootDir);
-  const url = env.DATABASE_URL || "file:../data/soqaro.db";
-  const rawPath = url.startsWith("file:") ? url.slice("file:".length).split("?")[0] : "../data/soqaro.db";
-  const dbPath = path.isAbsolute(rawPath)
-    ? rawPath
-    : path.resolve(rootDir, "apps", "server", "prisma", rawPath);
+  let dbPath;
+  if (isPortable) {
+    dbPath = path.join(dataDir, "soqaro.db");
+  } else {
+    const url = env.DATABASE_URL || "file:../data/soqaro.db";
+    const rawPath = url.startsWith("file:") ? url.slice("file:".length).split("?")[0] : "../data/soqaro.db";
+    dbPath = path.isAbsolute(rawPath)
+      ? rawPath
+      : path.resolve(rootDir, "apps", "server", "prisma", rawPath);
+  }
   const exists = existsSync(dbPath);
   let sizeBytes = 0;
   let updatedAt = null;
@@ -162,6 +181,20 @@ export function getSqliteDbInfo(rootDir) {
     updatedAt = stat.mtime.toISOString();
   }
   return { dbPath, exists, sizeBytes, updatedAt };
+}
+
+export function ensurePortableSqliteDb(rootDir) {
+  const { isPortable, dataDir, templateDbPath } = resolveRuntimePaths(rootDir);
+  if (!isPortable) return null;
+  mkdirSync(dataDir, { recursive: true });
+  const dbPath = path.join(dataDir, "soqaro.db");
+  if (!existsSync(dbPath)) {
+    if (!existsSync(templateDbPath)) {
+      throw new Error(`缺少内置数据库模板: ${templateDbPath}`);
+    }
+    copyFileSync(templateDbPath, dbPath);
+  }
+  return dbPath;
 }
 
 export function createSqliteBackup(rootDir) {

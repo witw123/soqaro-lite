@@ -1,0 +1,124 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "APK version name (e.g. 2.0.0)"
+        required: false
+        default: "2.0.0"
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/mobile/**"
+      - ".github/workflows/build-android-apk.yml"
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "pnpm"
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Sync Capacitor Android project
+        run: pnpm --filter @soqaro/mobile exec cap sync android
+
+      - name: Prepare signing keystore
+        id: keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_FILE="${{ runner.temp }}/soqaro-release.keystore"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            echo "store_password=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "key_alias=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "key_password=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            # Fallback self-signed release key so the APK is always directly installable on Android.
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_FILE" \
+              -alias soqaro-lite \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass soqarolite2026 \
+              -keypass soqarolite2026 \
+              -dname "CN=Soqaro Lite, OU=Local, O=Soqaro, L=Local, ST=Local, C=CN"
+            echo "store_password=soqarolite2026" >> "$GITHUB_ENV"
+            echo "key_alias=soqaro-lite" >> "$GITHUB_ENV"
+            echo "key_password=soqarolite2026" >> "$GITHUB_ENV"
+          fi
+          echo "keystore_path=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+
+      - name: Resolve version name
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.version_name }}" ]; then
+            echo "ANDROID_VERSION_NAME=${{ inputs.version_name }}" >> "$GITHUB_ENV"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "ANDROID_VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "ANDROID_VERSION_NAME=2.0.0" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build signed release APK
+        working-directory: apps/mobile/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ env.keystore_path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ env.store_password }}
+          ANDROID_KEY_ALIAS: ${{ env.key_alias }}
+          ANDROID_KEY_PASSWORD: ${{ env.key_password }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      - name: Rename APK output
+        run: |
+          mkdir -p dist-apk
+          cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk \
+            "dist-apk/Soqaro-Lite-${ANDROID_VERSION_NAME}-android.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: soqaro-lite-android-apk
+          path: dist-apk/*.apk
+          retention-days: 30
+
+      - name: Attach APK to GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist-apk/*.apk

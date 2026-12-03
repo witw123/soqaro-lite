@@ -1,7 +1,9 @@
 ﻿import type { NextConfig } from "next";
+import path from "node:path";
 import packageJson from "./package.json";
 
 const isNonProd = process.env.NODE_ENV !== "production";
+const isPortableBuild = process.env.SOQARO_BUILD_PORTABLE === "1";
 
 const contentSecurityPolicy = [
   "default-src 'self'",
@@ -23,6 +25,20 @@ const nextConfig: NextConfig = {
   env: {
     NEXT_PUBLIC_APP_VERSION: packageJson.version
   },
+  ...(isPortableBuild
+    ? {
+        output: "standalone" as const,
+        outputFileTracingRoot: path.join(__dirname, "../.."),
+        outputFileTracingExcludes: {
+          "*": [
+            "./node_modules/.pnpm/esbuild@*/**",
+            "./node_modules/.pnpm/@esbuild+*/**",
+            "./node_modules/.pnpm/sharp@*/**",
+            "./node_modules/.pnpm/@img+*/**"
+          ]
+        }
+      }
+    : {}),
   typedRoutes: true,
   transpilePackages: ["@soqaro/shared"],
   async headers() {

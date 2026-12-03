@@ -1,17 +1,16 @@
 {
-  "appId": "com.soqaro.app",
-  "appName": "Soqaro",
+  "appId": "com.soqaro.lite",
+  "appName": "Soqaro Lite",
   "webDir": "www",
   "server": {
-    "url": "https://soqaro.witw.top/app",
-    "androidScheme": "https",
-    "cleartext": false,
+    "androidScheme": "http",
+    "cleartext": true,
     "allowNavigation": [
-      "soqaro.witw.top"
+      "*"
     ]
   },
   "android": {
-    "allowMixedContent": false,
+    "allowMixedContent": true,
     "captureInput": true,
     "webContentsDebuggingEnabled": false
   },

@@ -3,9 +3,11 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   ensureEnvFile,
+  ensurePortableSqliteDb,
   getLanIpv4Addresses,
   getSqliteDbInfo,
-  loadEnvFile
+  loadEnvFile,
+  resolveRuntimePaths
 } from "./env-store.mjs";
 import { closeHttpServer, startReverseProxy } from "./proxy-server.mjs";
 
@@ -20,7 +22,8 @@ function killProcessTree(proc) {
   return new Promise((resolve) => {
     if (isWindows) {
       const killer = spawn("taskkill", ["/PID", String(proc.pid), "/T", "/F"], {
-        stdio: "ignore"
+        stdio: "ignore",
+        windowsHide: true
       });
       killer.on("exit", () => resolve());
       killer.on("error", () => {
@@ -60,9 +63,14 @@ async function waitForHttp(url, timeoutMs = 45_000) {
 export class LocalServiceManager {
   constructor({ rootDir, isDevMode = false }) {
     this.rootDir = rootDir;
-    this.serverDir = path.join(rootDir, "apps", "server");
-    this.webDir = path.join(rootDir, "apps", "web");
-    this.isDevMode = isDevMode;
+    this.isPortable = resolveRuntimePaths(rootDir).isPortable;
+    this.serverDir = this.isPortable
+      ? path.join(rootDir, "server")
+      : path.join(rootDir, "apps", "server");
+    this.webDir = this.isPortable
+      ? path.join(rootDir, "web")
+      : path.join(rootDir, "apps", "web");
+    this.isDevMode = this.isPortable ? false : isDevMode;
 
     this.state = "stopped"; // stopped | building | starting | running | error
     this.lastError = null;
@@ -148,6 +156,7 @@ export class LocalServiceManager {
         : 0;
     return {
       state: this.state,
+      portable: this.isPortable,
       mode: this.isDevMode ? "dev" : "production",
       lastError: this.lastError,
       uptimeSec,
@@ -171,11 +180,16 @@ export class LocalServiceManager {
       this.emitLog("ops", "info", "已自动生成 .env 并填充随机密钥。");
     }
     const fileEnv = loadEnvFile(this.rootDir);
+    let databaseUrl = process.env.DATABASE_URL || fileEnv.DATABASE_URL || "file:../data/soqaro.db";
+    if (this.isPortable) {
+      const portableDbPath = ensurePortableSqliteDb(this.rootDir);
+      databaseUrl = `file:${portableDbPath.replace(/\\/g, "/")}`;
+    }
     return {
       ...fileEnv,
       ...process.env,
       NODE_ENV: this.isDevMode ? "development" : fileEnv.NODE_ENV || "production",
-      DATABASE_URL: process.env.DATABASE_URL || fileEnv.DATABASE_URL || "file:../data/soqaro.db",
+      DATABASE_URL: databaseUrl,
       TURNSTILE_ENABLED: "false",
       TURN_ENABLED: "false",
       NEXT_PUBLIC_API_BASE_URL: "",
@@ -189,6 +203,7 @@ export class LocalServiceManager {
         cwd,
         env,
         shell: isWindows,
+        windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"]
       });
       child.stdout?.on("data", (chunk) => this.emitLog(source, "info", chunk.toString("utf8")));
@@ -207,110 +222,127 @@ export class LocalServiceManager {
     return next;
   }
 
-  start({ forceBuild = false } = {}) {
-    return this.enqueue(async () => {
-      if (this.state === "running" || this.state === "starting" || this.state === "building") {
-        return this.getStatus();
+  async bootSequence({ forceBuild = false } = {}) {
+    this.stopping = false;
+    const mergedEnv = this.buildMergedEnv();
+    this.listenPort = Number(mergedEnv.LOCAL_PORT || mergedEnv.WEB_PORT || 3000);
+    this.apiPort = Number(mergedEnv.PORT || 3001);
+    this.webPort = Number(mergedEnv.INTERNAL_WEB_PORT || 3002);
+
+    try {
+      if (!this.isPortable && !this.isDevMode) {
+        const serverBuilt = existsSync(path.join(this.serverDir, "dist", "main.js"));
+        const webBuilt = existsSync(path.join(this.webDir, ".next", "BUILD_ID"));
+        if (forceBuild || !serverBuilt || !webBuilt) {
+          this.setState("building");
+          this.emitLog("ops", "info", "正在构建服务端与前端（首次构建约需 1-2 分钟）...");
+          await this.runLoggedCommand(pnpmCmd, ["build:local"], {
+            cwd: this.rootDir,
+            env: mergedEnv,
+            source: "build"
+          });
+        }
       }
 
-      this.stopping = false;
-      const mergedEnv = this.buildMergedEnv();
-      this.listenPort = Number(mergedEnv.LOCAL_PORT || mergedEnv.WEB_PORT || 3000);
-      this.apiPort = Number(mergedEnv.PORT || 3001);
-      this.webPort = Number(mergedEnv.INTERNAL_WEB_PORT || 3002);
-
-      try {
-        if (!this.isDevMode) {
-          const serverBuilt = existsSync(path.join(this.serverDir, "dist", "main.js"));
-          const webBuilt = existsSync(path.join(this.webDir, ".next", "BUILD_ID"));
-          if (forceBuild || !serverBuilt || !webBuilt) {
-            this.setState("building");
-            this.emitLog("ops", "info", "正在构建服务端与前端（首次构建约需 1-2 分钟）...");
-            await this.runLoggedCommand(pnpmCmd, ["build:local"], {
-              cwd: this.rootDir,
-              env: mergedEnv,
-              source: "build"
-            });
-          }
-        }
-
-        this.setState("starting");
+      this.setState("starting");
+      if (!this.isPortable) {
         this.emitLog("ops", "info", "正在同步本地 SQLite 数据库结构...");
         await this.runLoggedCommand(pnpmCmd, ["--filter", "@soqaro/server", "db:push"], {
           cwd: this.rootDir,
           env: mergedEnv,
           source: "db"
         });
-
-        this.serverProc = this.isDevMode
-          ? spawn(pnpmCmd, ["--filter", "@soqaro/server", "dev"], {
-              cwd: this.rootDir,
-              env: { ...mergedEnv, PORT: String(this.apiPort) },
-              shell: isWindows,
-              stdio: ["ignore", "pipe", "pipe"]
-            })
-          : spawn(process.execPath, ["dist/main.js"], {
-              cwd: this.serverDir,
-              env: { ...mergedEnv, PORT: String(this.apiPort) },
-              stdio: ["ignore", "pipe", "pipe"]
-            });
-
-        this.serverProc.stdout?.on("data", (c) => this.emitLog("server", "info", c.toString("utf8")));
-        this.serverProc.stderr?.on("data", (c) => this.emitLog("server", "error", c.toString("utf8")));
-        this.serverProc.on("exit", (code) => {
-          if (!this.stopping && code !== 0) {
-            this.emitLog("ops", "error", `后端服务异常退出 (code=${code})`);
-            this.setState("error", `后端服务异常退出 (code=${code})`);
-          }
-        });
-
-        this.webProc = this.isDevMode
-          ? spawn(
-              pnpmCmd,
-              ["--filter", "@soqaro/web", "exec", "next", "dev", "-H", "127.0.0.1", "-p", String(this.webPort)],
-              { cwd: this.rootDir, env: mergedEnv, shell: isWindows, stdio: ["ignore", "pipe", "pipe"] }
-            )
-          : spawn(
-              pnpmCmd,
-              ["--filter", "@soqaro/web", "exec", "next", "start", "-H", "127.0.0.1", "-p", String(this.webPort)],
-              { cwd: this.rootDir, env: mergedEnv, shell: isWindows, stdio: ["ignore", "pipe", "pipe"] }
-            );
-
-        this.webProc.stdout?.on("data", (c) => this.emitLog("web", "info", c.toString("utf8")));
-        this.webProc.stderr?.on("data", (c) => this.emitLog("web", "warn", c.toString("utf8")));
-        this.webProc.on("exit", (code) => {
-          if (!this.stopping && code !== 0) {
-            this.emitLog("ops", "error", `前端服务异常退出 (code=${code})`);
-            this.setState("error", `前端服务异常退出 (code=${code})`);
-          }
-        });
-
-        this.proxyServer = await startReverseProxy({
-          listenPort: this.listenPort,
-          apiPort: this.apiPort,
-          webPort: this.webPort
-        });
-
-        const [apiOk, webOk] = await Promise.all([
-          waitForHttp(`http://127.0.0.1:${this.apiPort}/health`),
-          waitForHttp(`http://127.0.0.1:${this.webPort}/app`)
-        ]);
-
-        if (!apiOk || !webOk) {
-          throw new Error(`服务启动超时 (API=${apiOk}, Web=${webOk})`);
-        }
-
-        this.startedAt = Date.now();
-        this.setState("running");
-        this.emitLog("ops", "info", `服务已就绪: http://localhost:${this.listenPort}`);
-        return this.getStatus();
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.emitLog("ops", "error", `启动失败: ${msg}`);
-        await this.cleanupChildren();
-        this.setState("error", msg);
-        throw err;
       }
+
+      this.serverProc = this.isDevMode
+        ? spawn(pnpmCmd, ["--filter", "@soqaro/server", "dev"], {
+            cwd: this.rootDir,
+            env: { ...mergedEnv, PORT: String(this.apiPort) },
+            shell: isWindows,
+            windowsHide: true,
+            stdio: ["ignore", "pipe", "pipe"]
+          })
+        : spawn(process.execPath, [path.join(this.serverDir, "dist", "main.js")], {
+            cwd: this.serverDir,
+            env: { ...mergedEnv, PORT: String(this.apiPort) },
+            windowsHide: true,
+            stdio: ["ignore", "pipe", "pipe"]
+          });
+
+      this.serverProc.stdout?.on("data", (c) => this.emitLog("server", "info", c.toString("utf8")));
+      this.serverProc.stderr?.on("data", (c) => this.emitLog("server", "error", c.toString("utf8")));
+      this.serverProc.on("exit", (code) => {
+        if (!this.stopping && code !== 0) {
+          this.emitLog("ops", "error", `后端服务异常退出 (code=${code})`);
+          this.setState("error", `后端服务异常退出 (code=${code})`);
+        }
+      });
+
+      if (this.isPortable) {
+        const standaloneServer = path.join(this.webDir, "apps", "web", "server.js");
+        this.webProc = spawn(process.execPath, [standaloneServer], {
+          cwd: path.join(this.webDir, "apps", "web"),
+          env: { ...mergedEnv, HOSTNAME: "127.0.0.1", PORT: String(this.webPort) },
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"]
+        });
+      } else if (this.isDevMode) {
+        this.webProc = spawn(
+          pnpmCmd,
+          ["--filter", "@soqaro/web", "exec", "next", "dev", "-H", "127.0.0.1", "-p", String(this.webPort)],
+          { cwd: this.rootDir, env: mergedEnv, shell: isWindows, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }
+        );
+      } else {
+        this.webProc = spawn(
+          pnpmCmd,
+          ["--filter", "@soqaro/web", "exec", "next", "start", "-H", "127.0.0.1", "-p", String(this.webPort)],
+          { cwd: this.rootDir, env: mergedEnv, shell: isWindows, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }
+        );
+      }
+
+      this.webProc.stdout?.on("data", (c) => this.emitLog("web", "info", c.toString("utf8")));
+      this.webProc.stderr?.on("data", (c) => this.emitLog("web", "warn", c.toString("utf8")));
+      this.webProc.on("exit", (code) => {
+        if (!this.stopping && code !== 0) {
+          this.emitLog("ops", "error", `前端服务异常退出 (code=${code})`);
+          this.setState("error", `前端服务异常退出 (code=${code})`);
+        }
+      });
+
+      this.proxyServer = await startReverseProxy({
+        listenPort: this.listenPort,
+        apiPort: this.apiPort,
+        webPort: this.webPort
+      });
+
+      const [apiOk, webOk] = await Promise.all([
+        waitForHttp(`http://127.0.0.1:${this.apiPort}/health`),
+        waitForHttp(`http://127.0.0.1:${this.webPort}/app`)
+      ]);
+
+      if (!apiOk || !webOk) {
+        throw new Error(`服务启动超时 (API=${apiOk}, Web=${webOk})`);
+      }
+
+      this.startedAt = Date.now();
+      this.setState("running");
+      this.emitLog("ops", "info", `服务已就绪: http://localhost:${this.listenPort}`);
+      return this.getStatus();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.emitLog("ops", "error", `启动失败: ${msg}`);
+      await this.cleanupChildren();
+      this.setState("error", msg);
+      throw err;
+    }
+  }
+
+  start({ forceBuild = false } = {}) {
+    return this.enqueue(async () => {
+      if (this.state === "running" || this.state === "starting" || this.state === "building") {
+        return this.getStatus();
+      }
+      return this.bootSequence({ forceBuild });
     });
   }
 
@@ -342,81 +374,7 @@ export class LocalServiceManager {
       this.emitLog("ops", "info", forceBuild ? "正在重新构建并重启服务..." : "正在重启服务...");
       await this.cleanupChildren();
       this.setState("stopped");
-      // Release lock re-entrantly by calling internal sequence directly
-      this.stopping = false;
-      const mergedEnv = this.buildMergedEnv();
-      this.listenPort = Number(mergedEnv.LOCAL_PORT || mergedEnv.WEB_PORT || 3000);
-      this.apiPort = Number(mergedEnv.PORT || 3001);
-      this.webPort = Number(mergedEnv.INTERNAL_WEB_PORT || 3002);
-
-      try {
-        if (!this.isDevMode && forceBuild) {
-          this.setState("building");
-          await this.runLoggedCommand(pnpmCmd, ["build:local"], {
-            cwd: this.rootDir,
-            env: mergedEnv,
-            source: "build"
-          });
-        }
-        this.setState("starting");
-        await this.runLoggedCommand(pnpmCmd, ["--filter", "@soqaro/server", "db:push"], {
-          cwd: this.rootDir,
-          env: mergedEnv,
-          source: "db"
-        });
-        this.serverProc = this.isDevMode
-          ? spawn(pnpmCmd, ["--filter", "@soqaro/server", "dev"], {
-              cwd: this.rootDir,
-              env: { ...mergedEnv, PORT: String(this.apiPort) },
-              shell: isWindows,
-              stdio: ["ignore", "pipe", "pipe"]
-            })
-          : spawn(process.execPath, ["dist/main.js"], {
-              cwd: this.serverDir,
-              env: { ...mergedEnv, PORT: String(this.apiPort) },
-              stdio: ["ignore", "pipe", "pipe"]
-            });
-        this.serverProc.stdout?.on("data", (c) => this.emitLog("server", "info", c.toString("utf8")));
-        this.serverProc.stderr?.on("data", (c) => this.emitLog("server", "error", c.toString("utf8")));
-
-        this.webProc = this.isDevMode
-          ? spawn(
-              pnpmCmd,
-              ["--filter", "@soqaro/web", "exec", "next", "dev", "-H", "127.0.0.1", "-p", String(this.webPort)],
-              { cwd: this.rootDir, env: mergedEnv, shell: isWindows, stdio: ["ignore", "pipe", "pipe"] }
-            )
-          : spawn(
-              pnpmCmd,
-              ["--filter", "@soqaro/web", "exec", "next", "start", "-H", "127.0.0.1", "-p", String(this.webPort)],
-              { cwd: this.rootDir, env: mergedEnv, shell: isWindows, stdio: ["ignore", "pipe", "pipe"] }
-            );
-        this.webProc.stdout?.on("data", (c) => this.emitLog("web", "info", c.toString("utf8")));
-        this.webProc.stderr?.on("data", (c) => this.emitLog("web", "warn", c.toString("utf8")));
-
-        this.proxyServer = await startReverseProxy({
-          listenPort: this.listenPort,
-          apiPort: this.apiPort,
-          webPort: this.webPort
-        });
-
-        const [apiOk, webOk] = await Promise.all([
-          waitForHttp(`http://127.0.0.1:${this.apiPort}/health`),
-          waitForHttp(`http://127.0.0.1:${this.webPort}/app`)
-        ]);
-        if (!apiOk || !webOk) {
-          throw new Error(`服务重启超时 (API=${apiOk}, Web=${webOk})`);
-        }
-        this.startedAt = Date.now();
-        this.setState("running");
-        this.emitLog("ops", "info", `服务已重启: http://localhost:${this.listenPort}`);
-        return this.getStatus();
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        this.emitLog("ops", "error", `重启失败: ${msg}`);
-        await this.cleanupChildren();
-        this.setState("error", msg);
-        throw err;
-      }
+      return this.bootSequence({ forceBuild: this.isPortable ? false : forceBuild });
     });
   }
 }
