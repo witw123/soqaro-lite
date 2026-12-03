@@ -80,6 +80,10 @@ import {
 } from "@/features/room/playback/room-audio-path";
 import { hasPlaybackTimelineAdvanced } from "@/features/room/hooks/room-actions-helpers";
 import { resolveCurrentSourcePeerId } from "@/features/room/hooks/use-room-page-derived";
+import {
+  fetchRoomTrackMediaWithRetry,
+  uploadRoomTrackMedia
+} from "@/lib/network/room-media-http";
 
 const mediaPlaybackCommitIntervalMs = 500;
 
@@ -509,6 +513,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
 
     let cancelled = false;
     const loudnessController = new AbortController();
+    const httpMediaController = new AbortController();
     // Do not flip an already-resolved key back to "checking". That briefly
     // cleared the source media fanout on every redundant effect re-run.
     setLocalAudioResolution((current) => {
@@ -526,17 +531,32 @@ export function useRoomSegmentedPlaybackRuntime(input: {
         error: null
       };
     });
-    void localAudioPreloader.get(track).then((file) => {
+    void localAudioPreloader.get(track).then(async (localFile) => {
       if (cancelled) return;
+      let resolvedFile: Blob | null = localFile;
+
+      if (resolvedFile && roomId) {
+        // Host/owner shares the raw audio with the local host server so LAN/VPN
+        // listeners can stream directly over HTTP without WebRTC NAT issues.
+        void uploadRoomTrackMedia(roomId, track.id, resolvedFile);
+      } else if (!resolvedFile && roomId && !input.isCurrentSource) {
+        resolvedFile = await fetchRoomTrackMediaWithRetry(
+          roomId,
+          track.id,
+          httpMediaController.signal
+        );
+        if (cancelled) return;
+      }
+
       setLocalAudioResolution({
         key: localAudioTrackKey,
-        status: file ? "available" : "missing",
-        file,
+        status: resolvedFile ? "available" : "missing",
+        file: resolvedFile,
         ...(track.loudness ? { loudness: track.loudness } : {}),
         error: null
       });
-      if (!track.loudness && file) {
-        void analyzeAudioBlobLoudness(file, {
+      if (!track.loudness && resolvedFile) {
+        void analyzeAudioBlobLoudness(resolvedFile, {
           cacheKey: track.fileHash,
           signal: loudnessController.signal
         }).then((loudness) => {
@@ -561,6 +581,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     return () => {
       cancelled = true;
       loudnessController.abort();
+      httpMediaController.abort();
     };
   }, [
     // currentTrack identity is stabilized by resolveStableCurrentTrack; keep it
@@ -572,6 +593,8 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     input.currentTrack?.mimeType,
     input.currentTrack?.originalAsset?.assetId,
     input.currentTrack?.title,
+    input.isCurrentSource,
+    roomId,
     localAudioTrackKey,
     localAudioPreloader,
     streamingOnlyPlayback,

@@ -1,4 +1,5 @@
-import { Body, BadRequestException, Controller, Delete, Get, Headers, Ip, Query, Patch, Param, Post, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
+import { Body, BadRequestException, Controller, Delete, Get, Headers, Ip, NotFoundException, Optional, Query, Patch, Param, Post, Put, Req, Res, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
+import type { Request, Response } from "express";
 import {
   batchDeleteTracksRequestSchema,
   computeAssetId,
@@ -30,6 +31,7 @@ import { PlaylistService } from "../playlist/playlist.service";
 import { RoomService } from "./room.service";
 import { RoomRealtimePublisher } from "./services/room-realtime.publisher";
 import { RoomChatService } from "./services/room-chat.service";
+import { RoomMediaCacheService } from "./services/room-media-cache.service";
 
 @Controller("v1/rooms")
 export class RoomController {
@@ -39,7 +41,8 @@ export class RoomController {
     private readonly authService: AuthService,
     private readonly playlistService: PlaylistService,
     private readonly abuseProtection: AbuseProtectionService,
-    private readonly roomChatService: RoomChatService
+    private readonly roomChatService: RoomChatService,
+    @Optional() private readonly roomMediaCache: RoomMediaCacheService = new RoomMediaCacheService()
   ) {}
 
   private async getPlaylistsForRoom(roomId: string): Promise<Playlist[]> {
@@ -651,5 +654,60 @@ export class RoomController {
     const tracks = await this.roomService.reorderTracks(roomId, userId, payload.trackIds);
     await this.roomRealtimePublisher.emitLibrarySnapshot(roomId);
     return tracks;
+  }
+
+  @Put(":roomId/tracks/:trackId/media")
+  async uploadTrackMedia(
+    @Param("roomId") roomId: string,
+    @Param("trackId") trackId: string,
+    @Headers("x-session-token") sessionToken: string | undefined,
+    @Headers("content-type") contentType: string | undefined,
+    @Req() request: Request
+  ) {
+    await this.getCurrentUserId(sessionToken);
+    try {
+      const saved = await this.roomMediaCache.saveMediaStream(roomId, trackId, request, contentType);
+      return { ok: true, ...saved };
+    } catch (error) {
+      throw new BadRequestException(error instanceof Error ? error.message : "Failed to save track media.");
+    }
+  }
+
+  @Get(":roomId/tracks/:trackId/stream")
+  async streamTrackMedia(
+    @Param("roomId") roomId: string,
+    @Param("trackId") trackId: string,
+    @Headers("x-session-token") sessionToken: string | undefined,
+    @Headers("range") rangeHeader: string | undefined,
+    @Res() response: Response
+  ) {
+    await this.getCurrentUserId(sessionToken);
+    const info = this.roomMediaCache.getMediaInfo(roomId, trackId);
+    if (!info) {
+      throw new NotFoundException("Room track media not uploaded yet.");
+    }
+
+    response.setHeader("Accept-Ranges", "bytes");
+    response.setHeader("Content-Type", info.contentType);
+    response.setHeader("Cache-Control", "private, max-age=3600");
+
+    if (rangeHeader) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+      if (match) {
+        const start = match[1] ? Number.parseInt(match[1], 10) : 0;
+        const end = match[2] ? Math.min(Number.parseInt(match[2], 10), info.sizeBytes - 1) : info.sizeBytes - 1;
+        if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && end < info.sizeBytes) {
+          response.status(206);
+          response.setHeader("Content-Range", `bytes ${start}-${end}/${info.sizeBytes}`);
+          response.setHeader("Content-Length", String(end - start + 1));
+          this.roomMediaCache.createMediaReadStream(info.filePath, { start, end }).pipe(response);
+          return;
+        }
+      }
+    }
+
+    response.status(200);
+    response.setHeader("Content-Length", String(info.sizeBytes));
+    this.roomMediaCache.createMediaReadStream(info.filePath).pipe(response);
   }
 }
