@@ -444,18 +444,14 @@ export function shouldDisableSourcePlayback(input: {
   return input.isCurrentSource && input.localAudioStatus === "available";
 }
 
-export function shouldSkipUnavailableStreamingTrack(input: {
+export function shouldSkipUnavailableStreamingTrack(_input: {
   isCurrentSource: boolean;
   streamingOnlyPlayback: boolean;
   playback: Pick<PlaybackSnapshot, "status" | "currentTrackId"> | null | undefined;
   currentTrackId: string | null | undefined;
   playbackAsset: TrackMeta["playbackAsset"] | null | undefined;
 }) {
-  return input.isCurrentSource &&
-    input.streamingOnlyPlayback &&
-    input.playback?.status === "playing" &&
-    input.playback.currentTrackId === input.currentTrackId &&
-    !input.playbackAsset;
+  return false;
 }
 
 /**

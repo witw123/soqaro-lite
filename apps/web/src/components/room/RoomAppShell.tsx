@@ -1,17 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type MutableRefObject, type RefObject } from "react";
+import { useCallback, useRef, type MutableRefObject, type RefObject } from "react";
 import type { AuthSession, RoomSnapshot, TrackMeta } from "@soqaro/shared";
 import type { RoomSocket } from "@/lib/network/ws-client";
-import {
-  isProviderTrack,
-  resolveRoomSourceMemberOffline
-} from "@/features/room/playback/room-audio-path";
-import {
-  useTrackAssetPreparationState,
-  useTrackUnavailableReason
-} from "@/features/room/playback/room-track-asset-preparation";
-import { appSettingsChangeEvent, getAppSettings } from "@/features/settings/settings-store";
 import type { useTrackUploads } from "@/features/upload/use-track-uploads";
 import type { useRoomClipboardActions } from "@/components/room/hooks/use-room-clipboard-actions";
 import type { useRoomPageRoomActions } from "@/features/room/hooks/use-room-page-room-actions";
@@ -79,41 +70,7 @@ export function RoomAppShell({
   workspaceViewModel
 }: RoomAppShellProps) {
   const requestRoomSeekRef = useRef<(positionMs: number) => void>(() => undefined);
-  const [dismissedTrackId, setDismissedTrackId] = useState<string | null>(null);
-  const [settings, setSettings] = useState(() => getAppSettings());
-
-  useEffect(() => {
-    const sync = () => setSettings(getAppSettings());
-    window.addEventListener(appSettingsChangeEvent, sync);
-    window.addEventListener("storage", sync);
-    return () => {
-      window.removeEventListener(appSettingsChangeEvent, sync);
-      window.removeEventListener("storage", sync);
-    };
-  }, []);
-
-  const preparationState = useTrackAssetPreparationState(currentTrack?.id);
-  const unavailableReason = useTrackUnavailableReason(currentTrack?.id);
-  const isSourceMemberOffline = resolveRoomSourceMemberOffline({
-    isCurrentSource: isSourceOwner,
-    roomSnapshot,
-    track: currentTrack
-  });
-  const requiresCachePrompt = isSourceOwner
-    ? preparationState === "failed" || preparationState === "source-missing"
-    : Boolean(unavailableReason) ||
-      (isSourceMemberOffline && settings.playback.preventOfflineAutoLoad);
-
-  const isMissingOpsAsset = Boolean(
-    !backgroundOnly &&
-    currentTrack &&
-    isProviderTrack(currentTrack) &&
-    !currentTrack.playbackAsset &&
-    !settings.playback.streamingOnlyPlayback &&
-    !settings.playback.fullyCachedPlayback &&
-    requiresCachePrompt &&
-    dismissedTrackId !== currentTrack.id
-  );
+  const isMissingOpsAsset = false;
 
   const handleSeekRequestReady = useCallback(
     (requestSeek: ((positionMs: number) => void) | null) => {
@@ -126,13 +83,8 @@ export function RoomAppShell({
     requestRoomSeekRef.current(positionMs);
   }, []);
 
-  const handleCloseCachePrompt = useCallback(() => {
-    if (currentTrack) setDismissedTrackId(currentTrack.id);
-  }, [currentTrack]);
-
-  const handleEnableCache = useCallback(() => {
-    setSettings(getAppSettings());
-  }, []);
+  const handleCloseCachePrompt = useCallback(() => undefined, []);
+  const handleEnableCache = useCallback(() => undefined, []);
 
   return (
     <>

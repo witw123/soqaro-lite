@@ -235,7 +235,7 @@ export class RoomPlaybackService {
     }
 
     assertRequestedPlaybackAsset(track, requestedPlaybackAssetId);
-    if (!hasCompleteRoomAsset(track)) {
+    if (!hasCompleteRoomAsset(track) && !isProviderTrack(track)) {
       throw new Error("Track owner is not online, so this song cannot be played right now.");
     }
     const sourceCandidate = await this.resolveTrackSourceCandidate(record, trackId);
@@ -617,7 +617,7 @@ export class RoomPlaybackService {
     const currentTrack = playback.currentTrackId
       ? record.tracks.find((track) => track.id === playback.currentTrackId)
       : undefined;
-    if (playback.currentTrackId && hasCompleteRoomAsset(currentTrack)) {
+    if (playback.currentTrackId && (hasCompleteRoomAsset(currentTrack) || isProviderTrack(currentTrack))) {
       // Stay on the first / current track and restart from the requested position.
       await this.applyTrackPlayback(
         record,
@@ -842,7 +842,6 @@ export class RoomPlaybackService {
     if (
       playback.status === "playing" &&
       isProviderTrack(currentTrack) &&
-      hasCompleteRoomAsset(currentTrack) &&
       hasOtherOnlineMember
     ) {
       if (playback.sourcePeerId === null) {
@@ -890,13 +889,13 @@ export class RoomPlaybackService {
     activePresence: Map<string, string>,
     hasActiveAudience = activePresence.size > 0
   ): boolean {
-    if (!track || !hasCompleteRoomAsset(track)) {
+    if (!track || (!hasCompleteRoomAsset(track) && !isProviderTrack(track))) {
       return false;
     }
     if (pickTrackSourceCandidate(track, activePresence)) {
       return true;
     }
-    // Complete provider-backed tracks can continue advancing as long as at
+    // Provider-backed tracks can continue advancing as long as at
     // least one member remains online in the room, matching handleSourceDeparture.
     return isProviderTrack(track) && hasActiveAudience;
   }
@@ -905,7 +904,7 @@ export class RoomPlaybackService {
     track: RoomRecord["tracks"][number] | undefined,
     hasActiveAudience: boolean
   ): boolean {
-    return Boolean(hasActiveAudience && track && hasCompleteRoomAsset(track));
+    return Boolean(hasActiveAudience && track && (hasCompleteRoomAsset(track) || isProviderTrack(track)));
   }
 
   private async shouldDeferTrackEndForReconnectingSource(record: RoomRecord): Promise<boolean> {
@@ -942,7 +941,7 @@ export class RoomPlaybackService {
     let hasCompleteProviderCandidate = false;
     for (const trackId of candidateTrackIds) {
       const track = trackById.get(trackId);
-      if (isProviderTrack(track) && hasCompleteRoomAsset(track)) {
+      if (isProviderTrack(track)) {
         hasCompleteProviderCandidate = true;
       }
       if (

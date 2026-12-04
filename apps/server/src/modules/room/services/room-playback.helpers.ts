@@ -156,8 +156,8 @@ export function pickTrackSourceCandidate(
     excludedSessionIds?: Set<string>;
   }
 ): SourceCandidate | null {
-  // Tracks must have a complete room distribution asset to be broadcast.
-  if (!hasCompleteRoomAsset(track)) {
+  // Tracks must have either a complete room distribution asset or an upstream provider ref.
+  if (!hasCompleteRoomAsset(track) && !isProviderTrack(track)) {
     return null;
   }
 
