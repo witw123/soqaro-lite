@@ -20,8 +20,6 @@ import {
 import {
   CopyIcon,
   MoreVerticalIcon,
-  MusicIcon,
-  RadioIcon,
   ShareIcon,
   UsersIcon
 } from "@/components/icons/DiscoverIcons";
@@ -144,14 +142,6 @@ export function RoomControlHeader({
       setIsUpdatingRoom(false);
     }
   };
-
-  const roomType = roomSnapshot.room.roomType;
-  const roomTypeConfig = roomType === "radio"
-    ? { label: "电台广播", icon: RadioIcon }
-    : roomType === "request"
-    ? { label: "点歌互动", icon: MusicIcon }
-    : { label: "共听互动", icon: UsersIcon };
-  const RoomTypeIcon = roomTypeConfig.icon;
 
   if (isMobile) {
     return (
@@ -301,13 +291,8 @@ export function RoomControlHeader({
             </div>
           </div>
 
-          {/* Row 2: Metadata (Room Type, Join Code, Member Count, Host) */}
+          {/* Row 2: Metadata (Join Code, Member Count, Host) */}
           <div className="flex w-full items-center gap-1.5 min-w-0 flex-wrap text-xs">
-            <div className="flex items-center gap-1 rounded-full bg-accent/10 border border-accent/25 px-2 py-0.5 font-semibold text-accent shrink-0">
-              <RoomTypeIcon className="w-3 h-3 shrink-0" />
-              <span>{roomTypeConfig.label}</span>
-            </div>
-
             <button
               data-testid="mobile-room-code-button"
               aria-label="复制房间码"
@@ -370,12 +355,6 @@ export function RoomControlHeader({
       <div className={`flex w-full items-center justify-between gap-3 h-11 sm:h-12 ${className}`}>
         {hideRoomMetadata ? null : (
           <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-            {/* Room Type Tag */}
-            <div className="flex items-center gap-1.5 rounded-full bg-accent/10 border border-accent/25 px-2.5 py-1 text-xs font-semibold text-accent shrink-0 select-none">
-              <RoomTypeIcon className="w-3.5 h-3.5 shrink-0" />
-              <span>{roomTypeConfig.label}</span>
-            </div>
-
             {/* Room Code Button */}
             <button
               data-testid="room-code-button"
@@ -589,17 +568,6 @@ export function RoomEditDialog({
                 {visibility === "public" ? "公开房间" : "私密房间"}
               </button>
             ))}
-          </div>
-          <div className="border border-surface-border bg-surface px-3 py-2.5">
-            <span className="block text-xs text-foreground-muted">房间类型</span>
-            <span className="mt-1 block text-sm font-medium text-foreground">
-              {roomType === "request"
-                ? "点歌房"
-                : roomType === "radio"
-                  ? "自由电台"
-                  : "多人互动房"}
-            </span>
-            <span className="mt-1 block text-xs text-foreground-muted">创建后不可更改。</span>
           </div>
           <label className="flex flex-col gap-2 text-sm text-foreground">
             房间名称

@@ -1,17 +1,11 @@
 ﻿"use client";
 
 import { useCallback } from "react";
-import type { RoomSnapshot, RoomType, TrackMeta } from "@soqaro/shared";
+import type { RoomSnapshot, TrackMeta } from "@soqaro/shared";
 
 type UseRoomClipboardActionsInput = {
   roomSnapshot: RoomSnapshot | null;
   setStatusMessage: (message: string) => void;
-};
-
-const ROOM_TYPE_LABELS: Record<RoomType, string> = {
-  interactive: "多人互动",
-  request: "点歌房",
-  radio: "自由电台"
 };
 
 export function buildRoomShareUrl(origin: string, roomId: string) {
@@ -51,13 +45,10 @@ function formatShareTrackLine(roomSnapshot: RoomSnapshot): string | null {
 
 export function buildRoomShareText(roomSnapshot: RoomSnapshot, origin: string): string {
   const roomName = roomSnapshot.room.name?.trim() || "未命名房间";
-  const roomTypeLabel = ROOM_TYPE_LABELS[roomSnapshot.room.roomType];
   const onlineCount = roomSnapshot.room.members.filter(
     (member) => member.presenceState === "online"
   ).length;
-  const roomContext = onlineCount > 0
-    ? `${roomTypeLabel}，${onlineCount} 人在线`
-    : roomTypeLabel;
+  const roomContext = onlineCount > 0 ? `${onlineCount} 人在线` : "房间已就绪";
   const shareUrl = buildRoomShareUrl(origin, roomSnapshot.room.id);
   const trackLine = formatShareTrackLine(roomSnapshot);
   const joinCodeLine = roomSnapshot.room.hasPassword

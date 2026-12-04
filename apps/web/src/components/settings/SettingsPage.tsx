@@ -17,11 +17,13 @@ import {
   PlayCircle,
   Search,
   Sliders,
+  User,
   X
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { NeteaseSourcePanel, QqMusicSourcePanel } from "@/components/room/ProviderSourcePanel";
 import { CustomLayoutEditor } from "./CustomLayoutEditor";
 import { LocalStorageManagementCard } from "./LocalStorageSettingsSection";
 import { AboutSettingsSection } from "./AboutSettingsSection";
@@ -63,6 +65,7 @@ import { checkAnyProviderAccountBound } from "@/features/playback/provider-accou
 
 export type SettingsCategoryId =
   | "general"
+  | "accounts"
   | "playback"
   | "appearance"
   | "network"
@@ -93,6 +96,12 @@ const SETTINGS_CATEGORIES: SettingsCategoryConfig[] = [
     label: "通用",
     description: "基础外观、动效与系统通知偏好",
     icon: (props) => <Sliders size={16} {...props} />
+  },
+  {
+    id: "accounts",
+    label: "平台账号",
+    description: "登录网易云音乐与 QQ 音乐账号",
+    icon: (props) => <User size={16} {...props} />
   },
   {
     id: "playback",
@@ -1168,6 +1177,22 @@ export function SettingsPage() {
       render: () => <LocalStorageManagementCard key="localStorageCard" />
     },
 
+    // ---------------- 平台账号 (accounts) ----------------
+    {
+      id: "providerAccountsCard",
+      categoryId: "accounts",
+      sectionTitle: "第三方音乐平台账号",
+      label: "网易云音乐与 QQ 音乐登录",
+      description: "绑定网易云音乐或 QQ 音乐账号以解锁完整歌单与高音质直连。",
+      keywords: ["网易云", "qq音乐", "qq", "netease", "qqmusic", "账号", "登录", "扫码", "绑定", "cookie", "vip"],
+      render: () => (
+        <div key="providerAccountsCard" className="grid min-w-0 gap-4 lg:grid-cols-2">
+          <NeteaseSourcePanel activeSession={activeSession} mode="account" />
+          <QqMusicSourcePanel activeSession={activeSession} mode="account" />
+        </div>
+      )
+    },
+
     // ---------------- 关于与账号 (about) ----------------
     {
       id: "aboutSection",
@@ -1200,6 +1225,7 @@ export function SettingsPage() {
       )
     }
   ], [
+    activeSession,
     settings,
     customLayoutEnabled,
     notificationPermission,
@@ -1234,6 +1260,7 @@ export function SettingsPage() {
   const categoryMatchCounts = useMemo(() => {
     const counts: Record<SettingsCategoryId, number> = {
       general: 0,
+      accounts: 0,
       playback: 0,
       appearance: 0,
       network: 0,
@@ -1515,7 +1542,9 @@ export function SettingsPage() {
             // 特殊卡片自适应渲染
             const isSingleFullCard =
               group.items.length === 1 &&
-              (group.items[0].id === "localStorageCard" || group.items[0].id === "aboutSection");
+              (group.items[0].id === "localStorageCard" ||
+                group.items[0].id === "aboutSection" ||
+                group.items[0].id === "providerAccountsCard");
 
             if (isSingleFullCard) {
               return (

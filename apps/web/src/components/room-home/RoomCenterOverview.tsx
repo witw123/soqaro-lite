@@ -14,7 +14,6 @@ import {
   ApplauseIcon,
   ExternalLinkIcon
 } from "@/components/icons/DiscoverIcons";
-import { roomTypeLabel } from "./room-home-types";
 
 export function RoomCenterOverview({ activeSession }: { activeSession: AuthSession }) {
   const pageActive = useWorkspacePageActive();
@@ -164,9 +163,6 @@ function OwnedRoomCard({ snapshot }: { snapshot: RoomSnapshot }) {
         <span className="min-w-0 truncate font-semibold text-sm text-foreground group-hover:text-accent transition-colors">
           {room.name ?? "未命名房间"}
         </span>
-        <span className="shrink-0 text-xs font-medium px-2 py-0.5 rounded-full bg-surface-elevated text-foreground-muted">
-          {roomTypeLabel(room.roomType)}
-        </span>
       </div>
       <div className="mt-3 flex items-center justify-between text-xs text-foreground-muted">
         <span className="inline-flex items-center gap-1">
@@ -190,9 +186,6 @@ function RecentRoomCard({ room }: { room: RoomActivitySummary }) {
       <div className="flex items-center justify-between gap-3">
         <span className="min-w-0 truncate font-semibold text-sm text-foreground group-hover:text-accent transition-colors">
           {room.roomName}
-        </span>
-        <span className="shrink-0 text-xs font-medium px-2 py-0.5 rounded-full bg-surface-elevated text-foreground-muted">
-          {roomTypeLabel(room.roomType)}
         </span>
       </div>
       <div className="mt-3 flex items-center justify-between gap-3 text-xs text-foreground-muted">
