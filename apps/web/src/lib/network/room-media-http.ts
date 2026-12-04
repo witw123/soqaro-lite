@@ -1,20 +1,25 @@
 import { apiBaseUrl } from "./api-client";
 
-const uploadedKeys = new Set<string>();
-const inFlightUploads = new Map<string, Promise<boolean>>();
-const readyStreamKeys = new Set<string>();
-const inFlightReadyChecks = new Map<string, Promise<string | null>>();
+export type ResolvedRoomUpstream = {
+  provider: "bilibili" | "netease" | "qqmusic";
+  providerTrackId: string;
+  url: string;
+  playbackUrl: string;
+  mimeType: string;
+  requiresReferer: boolean;
+  isDirect: boolean;
+  resolvedAt: string;
+};
 
 export type LiteMemberDiagnosticReport = {
   userId: string;
   playbackState: string;
   audioPath: string;
   driftMs: number | null;
+  playbackRate: number | null;
   bufferedSec: number | null;
   lastError: string | null;
   updatedAt: string;
-  rangeRequests: number;
-  lastStreamAt: string | null;
 };
 
 export type LiteRoomDiagnosticEvent = {
@@ -25,147 +30,121 @@ export type LiteRoomDiagnosticEvent = {
 };
 
 export type LiteRoomDiagnosticsResponse = {
-  mode: "local-http";
+  mode: "upstream-direct";
   serverTime: string;
   roomId: string;
   currentTrackId: string | null;
-  currentTrackMedia: {
-    cached: boolean;
-    trackId: string | null;
-    sizeBytes: number | null;
-    contentType: string | null;
-    uploadedAt: string | null;
-    uploadedByUserId: string | null;
+  currentTrackUpstream: {
+    resolved: boolean;
+    provider: "bilibili" | "netease" | "qqmusic" | null;
+    mimeType: string | null;
+    requiresReferer: boolean;
+    resolvedAt: string | null;
   };
   members: LiteMemberDiagnosticReport[];
   recentEvents: LiteRoomDiagnosticEvent[];
 };
 
-function mediaUrl(roomId: string, trackId: string, suffix: "media" | "stream") {
-  return `${apiBaseUrl}/v1/rooms/${encodeURIComponent(roomId)}/tracks/${encodeURIComponent(trackId)}/${suffix}`;
-}
+type CachedUpstream = {
+  data: ResolvedRoomUpstream;
+  expiresAtMs: number;
+};
 
-export function getRoomTrackStreamUrl(roomId: string, trackId: string) {
-  return mediaUrl(roomId, trackId, "stream");
-}
+const upstreamCache = new Map<string, CachedUpstream>();
+const inFlightResolutions = new Map<string, Promise<ResolvedRoomUpstream | null>>();
+const upstreamClientCacheTtlMs = 90_000;
 
-export function uploadRoomTrackMedia(
-  roomId: string,
-  trackId: string,
-  blob: Blob
-): Promise<boolean> {
-  const key = `${roomId}:${trackId}`;
-  if (uploadedKeys.has(key)) {
-    return Promise.resolve(true);
-  }
-  const existing = inFlightUploads.get(key);
-  if (existing) {
-    return existing;
-  }
-
-  const task = fetch(mediaUrl(roomId, trackId, "media"), {
-    method: "PUT",
-    credentials: "include",
-    headers: {
-      "Content-Type": blob.type || "application/octet-stream"
-    },
-    body: blob
-  })
-    .then((res) => {
-      if (res.ok) {
-        uploadedKeys.add(key);
-        readyStreamKeys.add(key);
-        return true;
-      }
-      return false;
-    })
-    .catch(() => false)
-    .finally(() => {
-      inFlightUploads.delete(key);
-    });
-
-  inFlightUploads.set(key, task);
-  return task;
+function isCapacitorNativeApp(): boolean {
+  if (typeof window === "undefined") return false;
+  const cap = (window as unknown as {
+    Capacitor?: { isNativePlatform?: () => boolean };
+  }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
 }
 
 /**
- * Probes the local server's HTTP Range stream endpoint with a 1-byte Range
- * request until the host finishes uploading the track, then returns the direct
- * stream URL so `<audio>` can start progressive playback immediately without
- * waiting to download the full file into memory.
+ * Resolves the upstream audio URL for a room track via the local server's
+ * lightweight JSON endpoint. Android APK plays ALL providers (including
+ * Bilibili via native Referer interception) directly over 5G/Wi-Fi; PC
+ * browser plays NetEase/QQ directly and uses localhost proxy for Bilibili.
  */
-export function waitForRoomTrackMediaReady(
+export function resolveRoomTrackUpstream(
   roomId: string,
   trackId: string,
-  signal?: AbortSignal
-): Promise<string | null> {
+  signal?: AbortSignal,
+  options?: { forceRefresh?: boolean }
+): Promise<ResolvedRoomUpstream | null> {
   const key = `${roomId}:${trackId}`;
-  const streamUrl = getRoomTrackStreamUrl(roomId, trackId);
-  if (readyStreamKeys.has(key)) {
-    return Promise.resolve(streamUrl);
+  if (!options?.forceRefresh) {
+    const cached = upstreamCache.get(key);
+    if (cached && Date.now() < cached.expiresAtMs) {
+      return Promise.resolve(cached.data);
+    }
+  } else {
+    upstreamCache.delete(key);
   }
-  const existing = inFlightReadyChecks.get(key);
-  if (existing) {
+
+  const existing = inFlightResolutions.get(key);
+  if (existing && !options?.forceRefresh) {
     return existing;
   }
 
-  const task = (async () => {
-    const maxAttempts = 45;
-    const retryDelayMs = 350;
+  const query = options?.forceRefresh ? "?refresh=1" : "";
+  const endpoint = `${apiBaseUrl}/v1/rooms/${encodeURIComponent(roomId)}/tracks/${encodeURIComponent(trackId)}/upstream${query}`;
 
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      if (signal?.aborted) {
+  const task = (async () => {
+    try {
+      const res = await fetch(endpoint, {
+        method: "GET",
+        credentials: "include",
+        signal
+      });
+      if (!res.ok) {
         return null;
       }
-      try {
-        const res = await fetch(streamUrl, {
-          method: "GET",
-          credentials: "include",
-          headers: {
-            Range: "bytes=0-0"
-          },
-          signal
-        });
-        if (res.status === 206 || res.ok) {
-          // Consume/cancel the tiny 1-byte body so the connection is freed cleanly.
-          try {
-            await res.body?.cancel();
-          } catch {
-            // Ignore cancellation errors.
-          }
-          readyStreamKeys.add(key);
-          return streamUrl;
-        }
-        if (res.status !== 404) {
-          return null;
-        }
-      } catch {
-        if (signal?.aborted) {
-          return null;
-        }
+      const raw = (await res.json()) as {
+        provider: "bilibili" | "netease" | "qqmusic";
+        providerTrackId: string;
+        url: string;
+        mimeType: string;
+        requiresReferer: boolean;
+        proxyStreamUrl: string | null;
+        resolvedAt: string;
+      };
+      if (!raw?.url) {
+        return null;
       }
+      const nativeApp = isCapacitorNativeApp();
+      const useLocalProxy = Boolean(raw.requiresReferer && !nativeApp && raw.proxyStreamUrl);
+      const playbackUrl = useLocalProxy
+        ? `${apiBaseUrl}${raw.proxyStreamUrl}`
+        : raw.url;
 
-      if (attempt < maxAttempts - 1) {
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, retryDelayMs);
-          signal?.addEventListener(
-            "abort",
-            () => {
-              clearTimeout(timer);
-              resolve();
-            },
-            { once: true }
-          );
-        });
-      }
+      const resolved: ResolvedRoomUpstream = {
+        provider: raw.provider,
+        providerTrackId: raw.providerTrackId,
+        url: raw.url,
+        playbackUrl,
+        mimeType: raw.mimeType,
+        requiresReferer: raw.requiresReferer,
+        isDirect: !useLocalProxy,
+        resolvedAt: raw.resolvedAt
+      };
+      upstreamCache.set(key, {
+        data: resolved,
+        expiresAtMs: Date.now() + upstreamClientCacheTtlMs
+      });
+      return resolved;
+    } catch {
+      return null;
     }
-
-    return null;
   })().finally(() => {
-    inFlightReadyChecks.delete(key);
+    if (inFlightResolutions.get(key) === task) {
+      inFlightResolutions.delete(key);
+    }
   });
 
-  inFlightReadyChecks.set(key, task);
+  inFlightResolutions.set(key, task);
   return task;
 }
 
@@ -176,6 +155,7 @@ export async function reportLitePlaybackDiagnostic(
     playbackState: string;
     audioPath: string;
     driftMs: number | null;
+    playbackRate: number | null;
     bufferedSec: number | null;
     lastError: string | null;
   }

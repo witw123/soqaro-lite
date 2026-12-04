@@ -33,7 +33,7 @@ const tabList: Array<{
 
 export function ProviderAccountsPage() {
   const router = useRouter();
-  const redirectTo = "/app/profile";
+  const redirectTo = "/app/settings";
   const authEntryHref = buildWorkspaceAuthHref({ redirectTo });
   const { activeSession, clearIdentity, hydrated } = useSessionIdentity({
     sessionStorageKey: "soqaro-session",

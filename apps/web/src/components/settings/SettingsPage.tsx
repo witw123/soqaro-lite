@@ -138,7 +138,7 @@ interface SettingItemDef {
 
 export function SettingsPage() {
   const router = useRouter();
-  const authEntryHref = buildWorkspaceAuthHref({ redirectTo: "/app/profile" });
+  const authEntryHref = buildWorkspaceAuthHref({ redirectTo: "/app/settings" });
   const { activeSession, hydrated, clearIdentity } = useSessionIdentity({
     sessionStorageKey: "soqaro-session",
     initialStatusMessage: ""
@@ -1329,10 +1329,10 @@ export function SettingsPage() {
 
         <Link
           className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-surface-border bg-surface px-2.5 sm:px-3 text-xs font-medium text-foreground-muted transition-colors hover:bg-surface-hover hover:text-foreground"
-          href="/app/profile"
+          href="/app"
         >
           <ChevronLeft size={14} />
-          <span className="hidden sm:inline">返回到我的页</span>
+          <span className="hidden sm:inline">返回房间大厅</span>
           <span className="sm:hidden">返回</span>
         </Link>
       </header>

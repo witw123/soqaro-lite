@@ -902,7 +902,7 @@ export function ProviderSearchPage({
           {!isConnected ? (
             <div className="mt-8 flex items-center justify-between gap-4 rounded-2xl border border-amber-500/25 bg-amber-500/10 px-5 py-4 text-sm text-amber-900 dark:text-amber-100/90">
               <span>当前为免登录公开搜索，绑定 {providerName} 账号可使用完整播放及收藏导入等功能。</span>
-              <Link className="shrink-0 text-xs font-semibold text-amber-700 hover:text-amber-900 dark:text-amber-200 dark:hover:text-white" href="/app/profile">去绑定</Link>
+              <Link className="shrink-0 text-xs font-semibold text-amber-700 hover:text-amber-900 dark:text-amber-200 dark:hover:text-white" href="/app/settings">去绑定</Link>
             </div>
           ) : null}
 

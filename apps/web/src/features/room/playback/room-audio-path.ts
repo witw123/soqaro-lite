@@ -29,7 +29,8 @@ import { resolveProviderTrackSource } from "@/features/library/provider-track-id
 import { providerDisplayName } from "@/lib/domain/provider-labels";
 
 export const localAudioSeekToleranceSeconds = 0.35;
-export const httpStreamSeekToleranceSeconds = 1.2;
+export const httpStreamSeekToleranceSeconds = 2.5;
+export const softSyncDriftThresholdSeconds = 0.25;
 const localAudioMetadataTimeoutMs = 12_000;
 export const playbackEndedRetryCooldownMs = 2_500;
 
@@ -207,6 +208,8 @@ export type LocalAudioResolution = {
   status: LocalAudioResolutionStatus;
   file: Blob | null;
   streamUrl?: string | null;
+  upstreamProvider?: "bilibili" | "netease" | "qqmusic" | null;
+  isDirectUpstream?: boolean;
   loudness?: TrackLoudness;
   error: string | null;
 };

@@ -73,9 +73,9 @@ export const RoomLobbyToolbar = memo(function RoomLobbyToolbar({
             </button>
             {announcementBell}
             <Link
-              aria-label="打开个人中心"
+              aria-label="打开设置"
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border-hairline border-surface-border bg-surface text-foreground-muted transition-colors duration-[250ms] ease-out hover:bg-surface-hover hover:text-foreground active:scale-95"
-              href="/app/profile"
+              href="/app/settings"
             >
               <User className="h-3.5 w-3.5" />
             </Link>

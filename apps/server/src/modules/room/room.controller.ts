@@ -31,7 +31,10 @@ import { PlaylistService } from "../playlist/playlist.service";
 import { RoomService } from "./room.service";
 import { RoomRealtimePublisher } from "./services/room-realtime.publisher";
 import { RoomChatService } from "./services/room-chat.service";
-import { RoomMediaCacheService } from "./services/room-media-cache.service";
+import { RoomMediaCacheService, type ResolvedUpstreamTrack } from "./services/room-media-cache.service";
+import { BilibiliService } from "../providers/bilibili/bilibili.service";
+import { NeteaseService } from "../providers/netease/netease.service";
+import { QqMusicService } from "../providers/qqmusic/qqmusic.service";
 
 @Controller("v1/rooms")
 export class RoomController {
@@ -44,7 +47,10 @@ export class RoomController {
     private readonly playlistService: PlaylistService,
     private readonly abuseProtection: AbuseProtectionService,
     private readonly roomChatService: RoomChatService,
-    @Optional() private readonly roomMediaCache: RoomMediaCacheService = new RoomMediaCacheService()
+    @Optional() private readonly roomMediaCache: RoomMediaCacheService = new RoomMediaCacheService(),
+    @Optional() private readonly bilibiliService?: BilibiliService,
+    @Optional() private readonly neteaseService?: NeteaseService,
+    @Optional() private readonly qqMusicService?: QqMusicService
   ) {}
 
   private async getPlaylistsForRoom(roomId: string): Promise<Playlist[]> {
@@ -658,64 +664,112 @@ export class RoomController {
     return tracks;
   }
 
-  @Put(":roomId/tracks/:trackId/media")
-  async uploadTrackMedia(
+  @Get(":roomId/tracks/:trackId/upstream")
+  async resolveTrackUpstream(
     @Param("roomId") roomId: string,
     @Param("trackId") trackId: string,
     @Headers("x-session-token") sessionToken: string | undefined,
-    @Headers("content-type") contentType: string | undefined,
-    @Req() request: Request
-  ) {
+    @Query("refresh") refresh?: string
+  ): Promise<ResolvedUpstreamTrack> {
     const userId = await this.getCurrentUserId(sessionToken);
-    try {
-      const saved = await this.roomMediaCache.saveMediaStream(roomId, trackId, request, contentType);
-      this.roomMediaCache.recordUploadEvent(roomId, userId, saved.sizeBytes, saved.contentType);
-      this.logger.log(`media.uploaded room=${roomId} track=${trackId} user=${userId} bytes=${saved.sizeBytes} type=${saved.contentType}`);
-      return { ok: true, ...saved };
-    } catch (error) {
-      throw new BadRequestException(error instanceof Error ? error.message : "Failed to save track media.");
-    }
-  }
-
-  @Get(":roomId/tracks/:trackId/stream")
-  async streamTrackMedia(
-    @Param("roomId") roomId: string,
-    @Param("trackId") trackId: string,
-    @Headers("x-session-token") sessionToken: string | undefined,
-    @Headers("range") rangeHeader: string | undefined,
-    @Res() response: Response
-  ) {
-    const userId = await this.getCurrentUserId(sessionToken);
-    const info = this.roomMediaCache.getMediaInfo(roomId, trackId);
-    if (!info) {
-      this.logger.warn(`media.stream.miss room=${roomId} track=${trackId} user=${userId}`);
-      throw new NotFoundException("Room track media not uploaded yet.");
-    }
-    this.roomMediaCache.recordStreamHit(roomId, userId, rangeHeader);
-    this.logger.log(`media.stream.hit room=${roomId} track=${trackId} user=${userId} bytes=${info.sizeBytes} range=${rangeHeader ?? "full"}`);
-
-    response.setHeader("Accept-Ranges", "bytes");
-    response.setHeader("Content-Type", info.contentType);
-    response.setHeader("Cache-Control", "private, max-age=3600");
-
-    if (rangeHeader) {
-      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
-      if (match) {
-        const start = match[1] ? Number.parseInt(match[1], 10) : 0;
-        const end = match[2] ? Math.min(Number.parseInt(match[2], 10), info.sizeBytes - 1) : info.sizeBytes - 1;
-        if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && end < info.sizeBytes) {
-          response.status(206);
-          response.setHeader("Content-Range", `bytes ${start}-${end}/${info.sizeBytes}`);
-          response.setHeader("Content-Length", String(end - start + 1));
-          this.roomMediaCache.createMediaReadStream(info.filePath, { start, end }).pipe(response);
-          return;
-        }
+    if (refresh !== "1") {
+      const cached = this.roomMediaCache.getCachedUpstream(roomId, trackId);
+      if (cached) {
+        return cached;
       }
     }
 
-    response.status(200);
-    response.setHeader("Content-Length", String(info.sizeBytes));
-    this.roomMediaCache.createMediaReadStream(info.filePath).pipe(response);
+    const snapshot = await this.roomService.getRoomSnapshot(roomId, []);
+    const track = snapshot.tracks.find((item) => item.id === trackId);
+    if (!track) {
+      throw new NotFoundException("房间内未找到该曲目。");
+    }
+    const sourceRef = track.sourceRef;
+    if (!sourceRef?.trackId?.trim()) {
+      throw new NotFoundException("该曲目缺少在线音源标识，Lite 版仅支持在线曲目直连播放。");
+    }
+
+    const provider = sourceRef.provider;
+    const providerTrackId = sourceRef.trackId.trim();
+    const accountUserIds = [...new Set([track.ownerSessionId, snapshot.room.hostId, userId].filter(Boolean))];
+    let resolved: ResolvedUpstreamTrack | null = null;
+
+    if (provider === "bilibili") {
+      if (!this.bilibiliService) {
+        throw new ServiceUnavailableException("Bilibili 音源服务未启用。");
+      }
+      const [bvid, rawCid] = providerTrackId.split(":");
+      const parsedCid = rawCid ? Number.parseInt(rawCid, 10) : undefined;
+      const cid = typeof parsedCid === "number" && Number.isFinite(parsedCid) ? parsedCid : undefined;
+      const audio = await this.bilibiliService.resolveAudio(bvid!, cid);
+      resolved = {
+        provider: "bilibili",
+        providerTrackId,
+        url: audio.url,
+        mimeType: audio.mimeType || "audio/mp4",
+        requiresReferer: true,
+        proxyStreamUrl: `/v1/providers/bilibili/tracks/${encodeURIComponent(providerTrackId)}/audio`,
+        resolvedAt: new Date().toISOString()
+      };
+    } else if (provider === "netease") {
+      if (!this.neteaseService) {
+        throw new ServiceUnavailableException("网易云音源服务未启用。");
+      }
+      let lastError: unknown = null;
+      for (const candidateUserId of accountUserIds) {
+        try {
+          const audio = await this.neteaseService.resolveAudio(candidateUserId, providerTrackId, "exhigh");
+          resolved = {
+            provider: "netease",
+            providerTrackId,
+            url: audio.url,
+            mimeType: audio.mimeType || "audio/mpeg",
+            requiresReferer: false,
+            proxyStreamUrl: null,
+            resolvedAt: new Date().toISOString()
+          };
+          break;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      if (!resolved) {
+        throw lastError instanceof Error ? lastError : new NotFoundException("未能解析网易云音乐直链。");
+      }
+    } else if (provider === "qqmusic") {
+      if (!this.qqMusicService) {
+        throw new ServiceUnavailableException("QQ 音乐音源服务未启用。");
+      }
+      let lastError: unknown = null;
+      for (const candidateUserId of accountUserIds) {
+        try {
+          const audio = await this.qqMusicService.resolveAudio(candidateUserId, providerTrackId, "exhigh");
+          resolved = {
+            provider: "qqmusic",
+            providerTrackId,
+            url: audio.url,
+            mimeType: audio.mimeType || "audio/mpeg",
+            requiresReferer: false,
+            proxyStreamUrl: null,
+            resolvedAt: new Date().toISOString()
+          };
+          break;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      if (!resolved) {
+        throw lastError instanceof Error ? lastError : new NotFoundException("未能解析 QQ 音乐直链。");
+      }
+    }
+
+    if (!resolved) {
+      throw new NotFoundException("不支持的在线音源类型。");
+    }
+
+    this.roomMediaCache.setCachedUpstream(roomId, trackId, resolved);
+    this.logger.log(`upstream.resolved room=${roomId} track=${trackId} provider=${resolved.provider} user=${userId}`);
+    return resolved;
   }
 
   @Post(":roomId/diagnostics/report")
@@ -728,6 +782,7 @@ export class RoomController {
       playbackState?: string;
       audioPath?: string;
       driftMs?: number | null;
+      playbackRate?: number | null;
       bufferedSec?: number | null;
       lastError?: string | null;
     }
@@ -739,6 +794,7 @@ export class RoomController {
       playbackState: typeof body?.playbackState === "string" ? body.playbackState : "idle",
       audioPath: typeof body?.audioPath === "string" ? body.audioPath : "unknown",
       driftMs: typeof body?.driftMs === "number" && Number.isFinite(body.driftMs) ? body.driftMs : null,
+      playbackRate: typeof body?.playbackRate === "number" && Number.isFinite(body.playbackRate) ? body.playbackRate : null,
       bufferedSec: typeof body?.bufferedSec === "number" && Number.isFinite(body.bufferedSec) ? body.bufferedSec : null,
       lastError: typeof body?.lastError === "string" && body.lastError.trim() ? body.lastError.trim() : null
     });

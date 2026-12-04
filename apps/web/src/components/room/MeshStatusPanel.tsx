@@ -44,14 +44,11 @@ function formatTimestamp(value: string) {
     : parsed.toLocaleString("zh-CN", { hour12: false });
 }
 
-function formatBytes(bytes: number | null | undefined) {
-  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) {
-    return "暂无";
-  }
-  if (bytes >= 1024 * 1024) {
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
-  return `${Math.round(bytes / 1024)} KB`;
+function formatProvider(provider: "bilibili" | "netease" | "qqmusic" | null | undefined) {
+  if (provider === "bilibili") return "哔哩哔哩";
+  if (provider === "netease") return "网易云音乐";
+  if (provider === "qqmusic") return "QQ 音乐";
+  return "未知来源";
 }
 
 function formatPresence(member: RoomMember) {
@@ -62,16 +59,12 @@ function formatPresence(member: RoomMember) {
 
 function formatAudioPath(path: string | null | undefined) {
   switch (path) {
-    case "http-stream":
-      return "HTTP 音频流";
+    case "upstream-direct":
+      return "上游直连";
+    case "localhost-proxy":
+      return "本机上游代理";
     case "local-file":
-      return "本机文件";
-    case "local-segmented":
-      return "本机分段";
-    case "broadcast-segmented":
-      return "本机播放源";
-    case "remote-stream":
-      return "等待音频流";
+      return "本地缓存";
     default:
       return "待机";
   }
@@ -108,7 +101,7 @@ function resolveMemberPlaybackLabel(input: {
     return { label: "已暂停", tone: "neutral", badge: "已暂停" };
   }
   if (state === "unavailable") {
-    return { label: "音频不可用", tone: "danger", badge: "异常" };
+    return { label: "上游音源不可用", tone: "danger", badge: "异常" };
   }
   if (input.isLocal && input.localMemberState?.playbackStatus.label) {
     return {
@@ -182,21 +175,18 @@ function MemberDiagnosticCard({
     report
   });
   const memberLabel = `${member.nickname} (${member.role === "host" ? "房主" : "成员"})`;
-  const audioPathLabel = formatAudioPath(
-    report?.audioPath ?? (isLocal ? localMemberState?.playbackPath : null)
-  );
-  const driftValue = isCurrentSource
-    ? "本机基准"
-    : typeof report?.driftMs === "number"
-      ? `${report.driftMs >= 0 ? "+" : ""}${report.driftMs} ms`
+  const audioPathLabel = formatAudioPath(report?.audioPath);
+  const driftText = typeof report?.driftMs === "number"
+    ? `${report.driftMs >= 0 ? "+" : ""}${report.driftMs} ms`
+    : isCurrentSource
+      ? "房主时钟"
       : "暂无";
-  const bufferOrStreamValue = typeof report?.bufferedSec === "number"
+  const rateSuffix = typeof report?.playbackRate === "number" && Math.abs(report.playbackRate - 1) >= 0.005
+    ? ` (${report.playbackRate.toFixed(2)}x)`
+    : "";
+  const bufferValue = typeof report?.bufferedSec === "number"
     ? `已缓冲 ${report.bufferedSec.toFixed(1)} s`
-    : report && report.rangeRequests > 0
-      ? `HTTP Range ${report.rangeRequests} 次`
-      : isCurrentSource
-        ? "本机直出"
-        : "暂无";
+    : "暂无";
 
   return (
     <div className="rounded-lg border-[0.5px] border-surface-border bg-background/25 px-3 py-2">
@@ -215,8 +205,8 @@ function MemberDiagnosticCard({
       </div>
 
       <div className="mt-2 grid grid-cols-2 border-y-[0.5px] border-surface-border">
-        <DiagnosticMetric label="同步偏差" value={driftValue} />
-        <DiagnosticMetric label="缓冲与拉流" value={bufferOrStreamValue} />
+        <DiagnosticMetric label="时钟偏差" value={`${driftText}${rateSuffix}`} />
+        <DiagnosticMetric label="播放缓冲" value={bufferValue} />
       </div>
 
       {report?.lastError ? (
@@ -284,11 +274,11 @@ function MeshStatusPanelBase({
     [diagnostics?.members]
   );
 
-  const mediaCacheStatus = !currentTrackId
+  const upstreamSummary = !currentTrackId
     ? "无播放曲目"
-    : diagnostics?.currentTrackMedia.cached
-      ? `已缓存 (${formatBytes(diagnostics.currentTrackMedia.sizeBytes)}, ${diagnostics.currentTrackMedia.contentType ?? "audio"})`
-      : "等待房主上传";
+    : diagnostics?.currentTrackUpstream.resolved
+      ? `已解析 (${formatProvider(diagnostics.currentTrackUpstream.provider)}, ${diagnostics.currentTrackUpstream.mimeType ?? "audio"})`
+      : "等待解析";
 
   const recentEvents = diagnostics?.recentEvents ?? [];
 
@@ -298,7 +288,7 @@ function MeshStatusPanelBase({
         <div className="min-w-0">
           <h2 className="text-sm font-bold text-foreground">连接诊断</h2>
           <p className="mt-1 text-xs text-foreground-muted">
-            {normalizedMembers.length} 位成员 / 本地 HTTP 音频流
+            {normalizedMembers.length} 位成员 / 上游直连准同步
           </p>
         </div>
         <Button
@@ -315,11 +305,11 @@ function MeshStatusPanelBase({
       {isOpen ? (
         <div className="flex flex-col gap-3">
           <section className="border-t-[0.5px] border-surface-border pt-2">
-            <h3 className="mb-1 text-xs font-semibold text-foreground-muted">本地服务传输</h3>
+            <h3 className="mb-1 text-xs font-semibold text-foreground-muted">同步架构</h3>
             <div className="grid grid-cols-1 gap-x-4 gap-y-1 text-xs leading-4 text-foreground-muted sm:grid-cols-2">
-              <span>音频通道：本地 HTTP Range 音频流</span>
-              <span>同步通道：Socket.IO 实时同步</span>
-              <span className="sm:col-span-2">当前曲目缓存：{mediaCacheStatus}</span>
+              <span>音频来源：上游直连播放</span>
+              <span>同步通道：Socket.IO 时钟校准</span>
+              <span className="sm:col-span-2">当前曲目解析：{upstreamSummary}</span>
             </div>
           </section>
 

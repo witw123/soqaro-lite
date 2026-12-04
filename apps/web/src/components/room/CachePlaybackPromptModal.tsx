@@ -78,7 +78,7 @@ export function CachePlaybackPromptModal({
 
   const handleGoToBind = () => {
     onClose();
-    router.push("/app/profile" as Route);
+    router.push("/app/settings" as Route);
   };
 
   return (

@@ -51,7 +51,7 @@ export function ProviderPlaylistPickerDialog({
       {!loading && options.length === 0 ? (
         <div className="mt-6 text-center">
           <p className="text-sm text-foreground-muted">还没有可添加的歌单。</p>
-          <Link className="mt-3 inline-block text-sm text-accent hover:text-accent/80" href="/app/playlists">前往歌单页创建</Link>
+          <Link className="mt-3 inline-block text-sm text-accent hover:text-accent/80" href="/app">返回房间</Link>
         </div>
       ) : null}
       {options.length ? (

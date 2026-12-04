@@ -41,10 +41,7 @@ type NavItemConfig = {
 };
 
 const navItems: NavItemConfig[] = [
-  { id: "home", label: "房间大厅", href: "/app", icon: "home", group: "explore" },
-  { id: "discover", label: "发现房间", href: "/app/discover", icon: "discover", group: "explore" },
-  { id: "playlists", label: "我的歌单", href: "/app/playlists", icon: "playlist", group: "library" },
-  { id: "profile", label: "个人主页", href: "/app/profile", icon: "profile", group: "library" }
+  { id: "home", label: "房间大厅", href: "/app", icon: "home", group: "explore" }
 ];
 
 type IconName = ThemeNavIconName;
@@ -192,41 +189,7 @@ export function AppSidebar({
 
       <div className={`hide-scrollbar flex min-h-0 flex-1 items-center overflow-hidden md:flex-col md:items-stretch md:gap-2.5 md:p-2 ${compactMobile ? "gap-2 p-1.5" : "gap-3 p-2.5"}`}>
         <nav className="hide-scrollbar flex min-w-0 flex-1 flex-wrap items-center gap-1 overflow-x-hidden md:min-h-0 md:flex-col md:items-stretch md:overflow-y-auto md:overflow-x-hidden" aria-label="工作区">
-          {!collapsed && (
-            <div className="hidden px-3 pt-2 pb-1 text-xs font-medium text-foreground-muted select-none md:block">
-              探索
-            </div>
-          )}
-          {navItems
-            .filter((item) => item.group === "explore")
-            .map((item) => {
-              const isActive = currentItem === item.id;
-              return (
-                <Link
-                  key={item.id}
-                  href={item.href as Route}
-                  aria-current={isActive ? "page" : undefined}
-                  onClick={(event) => handleNavigateAway(event, item.href)}
-                  onPointerDown={() => setPendingItemId(item.id)}
-                  title={collapsed ? item.label : undefined}
-                  className={`app-sidebar__nav-item group relative flex min-h-10 min-w-0 flex-1 flex-col items-center justify-center rounded-xl font-medium transition-colors duration-150 sm:flex-row sm:gap-2.5 sm:px-3 sm:py-2 sm:text-xs md:flex-none md:justify-start md:gap-3 md:px-3 md:py-2 md:text-sm ${compactMobile ? "gap-0.5 px-0.5 py-1.5 text-xs" : "gap-1 px-1 py-2 text-xs"} ${
-                    isActive ? "app-sidebar__nav-item--active font-semibold" : ""
-                  } ${collapsed ? "md:justify-center md:px-2" : ""}`}
-                >
-                  <ThemeAwareNavIcon name={item.icon} />
-                  <span className={`truncate ${collapsed ? "md:hidden" : ""}`}>{item.label}</span>
-                </Link>
-              );
-            })}
-
-          {!collapsed && (
-            <div className="hidden px-3 pt-3 pb-1 text-xs font-medium text-foreground-muted select-none md:block">
-              音乐空间
-            </div>
-          )}
-          {navItems
-            .filter((item) => item.group === "library")
-            .map((item) => {
+          {navItems.map((item) => {
               const isActive = currentItem === item.id;
               return (
                 <Link

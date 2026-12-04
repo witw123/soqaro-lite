@@ -905,7 +905,7 @@ function TrackListSectionBase({
             {tracks.length === 0 ? (
               <div className="flex flex-col items-center gap-3">
                 <p className="mx-auto max-w-sm text-sm text-foreground-muted">
-                  还没有曲目。先导入本地音乐，之后就可以在队列里协作播放。
+                  还没有曲目。先在搜索中导入在线音乐，之后就可以在队列里协作播放。
                 </p>
                 {onRefreshRoom ? (
                   <Button
@@ -930,7 +930,7 @@ function TrackListSectionBase({
             ) : (
               <p className="mx-auto max-w-sm text-sm text-foreground-muted">
                 {trackFilter === "mine"
-                  ? "你还没有上传歌曲。导入本地音乐后，它会出现在这里。"
+                  ? "你还没有添加歌曲。从搜索导入在线音乐后，它会出现在这里。"
                   : "暂无其他成员上传的歌曲。"}
               </p>
             )}

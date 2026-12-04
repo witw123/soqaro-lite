@@ -72,7 +72,7 @@ import {
   shouldAttemptPlaybackEndedAdvance,
   shouldDisableSourcePlayback,
   shouldSkipUnavailableStreamingTrack,
-  shouldWaitForLocalAudioContext,
+  softSyncDriftThresholdSeconds,
   waitForLocalAudioMetadata,
   type LocalAudioObjectUrl,
   type LocalAudioResolution,
@@ -83,8 +83,7 @@ import { hasPlaybackTimelineAdvanced } from "@/features/room/hooks/room-actions-
 import { resolveCurrentSourcePeerId } from "@/features/room/hooks/use-room-page-derived";
 import {
   reportLitePlaybackDiagnostic,
-  uploadRoomTrackMedia,
-  waitForRoomTrackMediaReady
+  resolveRoomTrackUpstream
 } from "@/lib/network/room-media-http";
 
 const mediaPlaybackCommitIntervalMs = 500;
@@ -534,56 +533,62 @@ export function useRoomSegmentedPlaybackRuntime(input: {
         error: null
       };
     });
-    void localAudioPreloader.get(track).then(async (localFile) => {
-      if (cancelled) return;
-      const resolvedFile: Blob | null = localFile;
-      let resolvedStreamUrl: string | null = null;
-
-      if (resolvedFile && roomId) {
-        // Host/owner shares the raw audio with the local host server so LAN/VPN
-        // listeners can stream directly via HTTP Range without WebRTC NAT issues.
-        void uploadRoomTrackMedia(roomId, track.id, resolvedFile);
-      } else if (!resolvedFile && roomId && !input.isCurrentSource) {
-        resolvedStreamUrl = await waitForRoomTrackMediaReady(
-          roomId,
-          track.id,
-          loudnessController.signal
-        );
-        if (cancelled) return;
+    void (async () => {
+      if (!roomId) {
+        setLocalAudioResolution({
+          key: localAudioTrackKey,
+          status: "missing",
+          file: null,
+          streamUrl: null,
+          upstreamProvider: null,
+          isDirectUpstream: false,
+          error: "房间未就绪。"
+        });
+        return;
       }
 
-      const isAvailable = Boolean(resolvedFile || resolvedStreamUrl);
+      const upstream = await resolveRoomTrackUpstream(
+        roomId,
+        track.id,
+        loudnessController.signal
+      );
+      if (cancelled) return;
+
+      if (upstream?.playbackUrl) {
+        setLocalAudioResolution({
+          key: localAudioTrackKey,
+          status: "available",
+          file: null,
+          streamUrl: upstream.playbackUrl,
+          upstreamProvider: upstream.provider,
+          isDirectUpstream: upstream.isDirect,
+          ...(track.loudness ? { loudness: track.loudness } : {}),
+          error: null
+        });
+        return;
+      }
+
       setLocalAudioResolution({
         key: localAudioTrackKey,
-        status: isAvailable ? "available" : "missing",
-        file: resolvedFile,
-        streamUrl: resolvedStreamUrl,
-        ...(track.loudness ? { loudness: track.loudness } : {}),
-        error: null
+        status: "missing",
+        file: null,
+        streamUrl: null,
+        upstreamProvider: null,
+        isDirectUpstream: false,
+        error: "未能解析该曲目的上游播放直链。"
       });
-      // Only run client-side loudness decoding on local files; skip for HTTP
-      // Range streams so mobile devices do not decode the full file on CPU.
-      if (!track.loudness && resolvedFile) {
-        void analyzeAudioBlobLoudness(resolvedFile, {
-          cacheKey: track.fileHash,
-          signal: loudnessController.signal
-        }).then((loudness) => {
-          if (cancelled || !loudness) return;
-          setLocalAudioResolution((current) => current.key === localAudioTrackKey
-            ? { ...current, loudness }
-            : current);
-        });
-      }
-    }).catch((error) => {
+    })().catch((error) => {
       if (cancelled) return;
       setLocalAudioResolution({
         key: localAudioTrackKey,
         status: "missing",
         file: null,
         streamUrl: null,
+        upstreamProvider: null,
+        isDirectUpstream: false,
         error: error instanceof Error && error.message.trim()
           ? error.message
-          : "本地音频文件读取失败。"
+          : "上游音频直链解析失败。"
       });
     });
 
@@ -1452,26 +1457,34 @@ export function useRoomSegmentedPlaybackRuntime(input: {
               audio.pause();
             }
             audio.currentTime = Math.max(0, targetSeconds);
+            if (audio.playbackRate !== 1) {
+              audio.playbackRate = 1;
+            }
+          } else if (
+            !atNaturalEnd &&
+            activeRoomPlayback.status === "playing" &&
+            !audio.paused &&
+            Number.isFinite(audio.currentTime)
+          ) {
+            // Smooth pseudo-sync via subtle playbackRate adjustment instead of
+            // disruptive hard seeks when drift is within [0.25s, 2.5s].
+            const driftSeconds = audio.currentTime - targetSeconds;
+            const desiredRate = Math.abs(driftSeconds) < softSyncDriftThresholdSeconds
+              ? 1
+              : driftSeconds < 0
+                ? 1.03
+                : 0.97;
+            if (Math.abs(audio.playbackRate - desiredRate) > 0.001) {
+              audio.playbackRate = desiredRate;
+            }
           }
           localAudioTimelineKeyRef.current = timelineKey;
 
           if (activeRoomPlayback.status !== "playing") {
-            // Pause the local timeline without tearing down the source's RTP
-            // topology. The destination track remains live and carries
-            // silence while the local element is paused, so resume/seek can
-            // reuse the same ICE/DTLS session and receiver jitter buffer.
-            const sourceBroadcastStream = activeRuntime.isCurrentSource
-              ? roomAudioOutput.getBroadcastStream()
-              : null;
-            const activeMediaSourcePeerId = activeRuntime.isCurrentSource
-              ? activeRuntime.peerId
-              : null;
-            activeRuntime.setLocalAudioStream(
-              sourceBroadcastStream,
-              activeMediaSourcePeerId,
-              activeRuntime.isCurrentSource ? bitrateKbps : null,
-              false
-            );
+            if (audio.playbackRate !== 1) {
+              audio.playbackRate = 1;
+            }
+            activeRuntime.setLocalAudioStream(null, null, null, false);
             audio.pause();
             if (!cancelled) {
               setMediaPlayback({
@@ -1487,72 +1500,14 @@ export function useRoomSegmentedPlaybackRuntime(input: {
             return;
           }
 
-          let audioContextState = roomAudioOutput.getSharedAudioContext()?.state ?? null;
-          let sourceBroadcastStream: MediaStream | null = null;
-          if (activeRuntime.isCurrentSource) {
-            sourceBroadcastStream = roomAudioOutput.bindLocalAudioElement(audio, {
-              loudnessGainDb: activeRuntime.loudnessGainDb,
-              broadcast: true,
-              volume: activeRuntime.volume
-            });
-          } else if (
-            roomAudioOutput.hasLocalAudioElementSource(audio) ||
-            (activeRuntime.loudnessGainDb !== 0 && audioContextState === "running")
-          ) {
-            // A MediaElementAudioSourceNode permanently takes over the
-            // element's output. Reuse it when normalization is active and running,
-            // but leave a default listener on native media output so a cache
-            // transition cannot strand the element in a disconnected or suspended graph.
-            roomAudioOutput.bindLocalAudioElement(audio, {
-              broadcast: false,
-              loudnessGainDb: activeRuntime.loudnessGainDb,
-              volume: activeRuntime.volume
-            });
-          }
-          if (activeRuntime.isCurrentSource && !sourceBroadcastStream) {
-            roomAudioOutput.unbindLocalAudioElement(audio);
-            throw new Error("本地音频无法连接到房间广播音频图。");
-          }
-          const activeMediaSourcePeerId = activeRuntime.isCurrentSource
-            ? activeRuntime.peerId
-            : null;
-          activeRuntime.setLocalAudioStream(
-            sourceBroadcastStream,
-            activeMediaSourcePeerId,
-            activeRuntime.playbackAsset
-              ? preferredAudioRtpBitrateKbps
-              : null,
-            activeRuntime.audibleRef.current === true
-          );
-
-          if (
-            activeRuntime.isCurrentSource &&
-            activeRuntime.audioUnlocked &&
-            audioContextState !== "running"
-          ) {
-            await roomAudioOutput.resumeSharedAudioContext();
-            if (!isCurrentLocalAudioRequest()) return;
-            audioContextState = roomAudioOutput.getSharedAudioContext()?.state ?? null;
-          }
-
-          if (shouldWaitForLocalAudioContext({
-            isCurrentSource: activeRuntime.isCurrentSource,
-            audioUnlocked: activeRuntime.audioUnlocked,
-            audioContextState
-          })) {
-            if (!cancelled) {
-              setMediaPlayback({
-                state: "awaiting-unlock",
-                bufferedMs: 0,
-                ownedUnitCount: 0,
-                totalUnitCount,
-                audioContextState,
-                lastError: null,
-                playbackIdentity: timelineKey
-              });
-            }
-            return;
-          }
+          // Soqaro Lite plays upstream audio natively through <audio> on both
+          // host and listener (no WebRTC broadcast graph, avoiding CORS silence).
+          activeRuntime.setLocalAudioStream(null, null, null, false);
+          roomAudioOutput.applyVolume({
+            localAudio: audio,
+            volume: activeRuntime.volume,
+            loudnessGainDb: activeRuntime.loudnessGainDb
+          });
 
           if (atNaturalEnd) {
             if (activeRuntime.canAdvanceAtTrackEnd) {
@@ -1564,7 +1519,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
                 bufferedMs: 0,
                 ownedUnitCount: 0,
                 totalUnitCount,
-                audioContextState,
+                audioContextState: roomAudioOutput.getSharedAudioContext()?.state ?? null,
                 lastError: null,
                 playbackIdentity: timelineKey
               });
@@ -1582,16 +1537,12 @@ export function useRoomSegmentedPlaybackRuntime(input: {
               toleranceSeconds: seekTolerance
             });
           };
-          const localUsesWebAudioGraph = activeRuntime.isCurrentSource ||
-            roomAudioOutput.hasLocalAudioElementSource(audio);
+          const localUsesWebAudioGraph = roomAudioOutput.hasLocalAudioElementSource(audio);
           const result = await roomAudioOutput.playElement(audio, {
             force: shouldForceSync || wasEnded,
             resumeAudioContext: localUsesWebAudioGraph,
             requireRunningAudioContext: localUsesWebAudioGraph,
             allowMutedFallback: false,
-            // AudioContext resume can be asynchronous. Check again directly
-            // before element.play() so a pause or seek cannot revive this old
-            // local-cache request after the room timeline has moved on.
             isCurrent: isCurrentLocalAudioRequest,
             beforePlay: () => alignCurrentLocalAudio(true)
           });
@@ -2388,8 +2339,8 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     isCurrentSource: input.isCurrentSource,
     nativeLocalAudio: usesNativeLocalAudio
   });
-  const liteAudioPath = localAudioResolution.streamUrl && !localAudioResolution.file
-    ? "http-stream"
+  const liteAudioPath = localAudioResolution.streamUrl
+    ? (localAudioResolution.isDirectUpstream ? "upstream-direct" : "localhost-proxy")
     : audioPath;
 
   useEffect(() => {
@@ -2398,6 +2349,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
       const audio = audioRef.current;
       const playbackSnap = runtimeInputRef.current.roomSnapshot?.room.playback ?? null;
       let driftMs: number | null = null;
+      let playbackRate: number | null = null;
       let bufferedSec: number | null = null;
       if (audio && playbackSnap?.status === "playing" && Number.isFinite(audio.currentTime)) {
         const targetMs = resolveRoomAudioPositionMs(
@@ -2406,6 +2358,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
           runtimeInputRef.current.playbackBarrier
         );
         driftMs = Math.round(audio.currentTime * 1000 - targetMs);
+        playbackRate = Number.isFinite(audio.playbackRate) ? Number(audio.playbackRate.toFixed(2)) : 1;
         if (audio.buffered.length > 0) {
           for (let i = 0; i < audio.buffered.length; i += 1) {
             if (
@@ -2423,6 +2376,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
         playbackState: visiblePlayback.state,
         audioPath: liteAudioPath,
         driftMs,
+        playbackRate,
         bufferedSec,
         lastError: visiblePlayback.lastError ?? null
       });

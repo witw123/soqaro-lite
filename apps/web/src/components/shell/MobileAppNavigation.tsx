@@ -8,20 +8,18 @@ import { ThemeAwareNavIcon } from "@/components/icons/ThemeIcons";
 import { storeAwayRoomId } from "@/lib/domain/away-room";
 import { runRoomViewTransition } from "@/lib/ui/room-view-transition";
 
-type MobileNavIconName = "home" | "discover" | "playlist" | "profile";
+type MobileNavIconName = "home" | "settings";
 
 type MobileNavItem = {
-  id: "home" | "discover" | "playlists" | "profile";
+  id: "home" | "settings";
   label: string;
   href: Route;
   icon: MobileNavIconName;
 };
 
 const items: MobileNavItem[] = [
-  { id: "home", label: "首页", href: "/app", icon: "home" },
-  { id: "discover", label: "发现", href: "/app/discover" as Route, icon: "discover" },
-  { id: "playlists", label: "歌单", href: "/app/playlists", icon: "playlist" },
-  { id: "profile", label: "我的", href: "/app/profile", icon: "profile" }
+  { id: "home", label: "房间", href: "/app", icon: "home" },
+  { id: "settings", label: "设置", href: "/app/settings" as Route, icon: "settings" }
 ];
 
 export function MobileAppNavigation({ onNavigateAway }: { onNavigateAway?: () => void }) {
@@ -104,7 +102,7 @@ export function MobileAppNavigation({ onNavigateAway }: { onNavigateAway?: () =>
       data-custom-layout-item="mobile-navigation"
       aria-label="主导航"
     >
-      <div className="grid h-full grid-cols-4 items-stretch px-1 pb-[env(safe-area-inset-bottom)] pt-0.5">
+      <div className="grid h-full grid-cols-2 items-stretch px-1 pb-[env(safe-area-inset-bottom)] pt-0.5">
         {items.map((item) => {
           const active = pendingHref === item.href || isActivePath(pathname, item.href);
           return (

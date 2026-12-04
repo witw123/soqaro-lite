@@ -473,7 +473,7 @@ export function RoomProviderTrackSearch({
             <span>已连接{account?.nickname ? ` (${account.nickname})` : ""}</span>
           </span>
         ) : (
-          <Link className="inline-flex items-center gap-1 text-xs font-medium text-amber-400/90 hover:underline hover:text-amber-300" href="/app/profile">
+          <Link className="inline-flex items-center gap-1 text-xs font-medium text-amber-400/90 hover:underline hover:text-amber-300" href="/app/settings">
             <span>访客检索 / 绑定解锁曲库</span>
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
           </Link>

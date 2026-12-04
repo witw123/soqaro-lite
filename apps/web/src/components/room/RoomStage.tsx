@@ -433,7 +433,7 @@ function RoomStageBase({
                   </>
                 ) : (
                   <p className="max-w-[26ch] text-center text-xs sm:text-sm leading-relaxed text-foreground-muted">
-                    从曲库添加音乐，或导入本地音频，马上开始这场协作收听。
+                    从搜索添加在线音乐，马上开始协作收听。
                   </p>
                 )}
               </div>
