@@ -69,6 +69,10 @@ public class MainActivity extends BridgeActivity {
             WebSettings settings = bridge.getWebView().getSettings();
             settings.setMediaPlaybackRequiresUserGesture(false);
             settings.setTextZoom(100);
+            String currentUa = settings.getUserAgentString();
+            if (currentUa != null && !currentUa.contains("SoqaroLiteNative/")) {
+                settings.setUserAgentString(currentUa + " SoqaroLiteNative/2.1");
+            }
             bridge.setWebViewClient(new BridgeWebViewClient(bridge) {
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {

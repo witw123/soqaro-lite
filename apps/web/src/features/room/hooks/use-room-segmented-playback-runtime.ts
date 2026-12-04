@@ -245,7 +245,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     localAudioResolution,
     localAudioTrackKey
   );
-  const usesNativeLocalAudio = !streamingOnlyPlayback && currentLocalAudioAvailable;
+  const usesNativeLocalAudio = currentLocalAudioAvailable;
   const canAdvanceAtTrackEnd = canClientAdvanceAtTrackEnd({
     isCurrentSource: input.isCurrentSource,
     isSourceMemberOffline: providerCachePlan.isSourceMemberOffline,
@@ -478,21 +478,6 @@ export function useRoomSegmentedPlaybackRuntime(input: {
       return;
     }
 
-    if (streamingOnlyPlayback) {
-      setLocalAudioResolution((current) =>
-        current.key === null && current.status === "missing" && current.file === null
-          ? current
-          : {
-            key: null,
-            status: "missing",
-            file: null,
-            loudness: undefined,
-            error: null
-          }
-      );
-      return;
-    }
-
     if (failedLocalAudioKeysRef.current.has(localAudioTrackKey)) {
       setLocalAudioResolution({
         key: localAudioTrackKey,
@@ -547,11 +532,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
         return;
       }
 
-      const upstream = await resolveRoomTrackUpstream(
-        roomId,
-        track.id,
-        loudnessController.signal
-      );
+      const upstream = await resolveRoomTrackUpstream(roomId, track.id);
       if (cancelled) return;
 
       if (upstream?.playbackUrl) {
@@ -597,21 +578,40 @@ export function useRoomSegmentedPlaybackRuntime(input: {
       loudnessController.abort();
     };
   }, [
-    // currentTrack identity is stabilized by resolveStableCurrentTrack; keep it
-    // in the dep list for exhaustive-deps without re-adding isCurrentSource,
-    // which previously forced unnecessary "checking" resets.
     input.currentTrack,
     input.currentTrack?.fileHash,
     input.currentTrack?.id,
     input.currentTrack?.mimeType,
     input.currentTrack?.originalAsset?.assetId,
     input.currentTrack?.title,
-    input.isCurrentSource,
     roomId,
     localAudioTrackKey,
     localAudioPreloader,
-    streamingOnlyPlayback,
     cacheRevision
+  ]);
+
+  // If a member joins an already-playing room and the initial upstream resolve
+  // transiently fails (e.g. session cookie still settling), retry automatically.
+  useEffect(() => {
+    if (
+      readinessPlaybackStatus !== "playing" ||
+      !roomId ||
+      !localAudioTrackKey ||
+      localAudioResolution.key !== localAudioTrackKey ||
+      localAudioResolution.status !== "missing"
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setCacheRevision((rev) => rev + 1);
+    }, 2_500);
+    return () => window.clearTimeout(timer);
+  }, [
+    localAudioResolution.key,
+    localAudioResolution.status,
+    localAudioTrackKey,
+    readinessPlaybackStatus,
+    roomId
   ]);
 
   const providerCacheAttemptKey =

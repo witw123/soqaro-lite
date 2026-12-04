@@ -54,24 +54,25 @@ const upstreamCache = new Map<string, CachedUpstream>();
 const inFlightResolutions = new Map<string, Promise<ResolvedRoomUpstream | null>>();
 const upstreamClientCacheTtlMs = 90_000;
 
-function isCapacitorNativeApp(): boolean {
-  if (typeof window === "undefined") return false;
-  const cap = (window as unknown as {
-    Capacitor?: { isNativePlatform?: () => boolean };
-  }).Capacitor;
-  return Boolean(cap?.isNativePlatform?.());
+function supportsNativeBilibiliDirect(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return navigator.userAgent.includes("SoqaroLiteNative/");
 }
 
 /**
  * Resolves the upstream audio URL for a room track via the local server's
- * lightweight JSON endpoint. Android APK plays ALL providers (including
- * Bilibili via native Referer interception) directly over 5G/Wi-Fi; PC
- * browser plays NetEase/QQ directly and uses localhost proxy for Bilibili.
+ * lightweight JSON endpoint. Android APK (v2.1.1+) plays ALL providers
+ * (including Bilibili via native Referer interception) directly over 5G/Wi-Fi;
+ * browsers play NetEase/QQ directly and use the server proxy for Bilibili.
+ *
+ * NOTE: Never bind a caller's React effect AbortSignal to the shared in-flight
+ * fetch, otherwise a fast snapshot re-render aborts the shared request for the
+ * next effect run and leaves late-joining listeners silent.
  */
 export function resolveRoomTrackUpstream(
   roomId: string,
   trackId: string,
-  signal?: AbortSignal,
+  _signal?: AbortSignal,
   options?: { forceRefresh?: boolean }
 ): Promise<ResolvedRoomUpstream | null> {
   const key = `${roomId}:${trackId}`;
@@ -93,51 +94,61 @@ export function resolveRoomTrackUpstream(
   const endpoint = `${apiBaseUrl}/v1/rooms/${encodeURIComponent(roomId)}/tracks/${encodeURIComponent(trackId)}/upstream${query}`;
 
   const task = (async () => {
-    try {
-      const res = await fetch(endpoint, {
-        method: "GET",
-        credentials: "include",
-        signal
-      });
-      if (!res.ok) {
-        return null;
-      }
-      const raw = (await res.json()) as {
-        provider: "bilibili" | "netease" | "qqmusic";
-        providerTrackId: string;
-        url: string;
-        mimeType: string;
-        requiresReferer: boolean;
-        proxyStreamUrl: string | null;
-        resolvedAt: string;
-      };
-      if (!raw?.url) {
-        return null;
-      }
-      const nativeApp = isCapacitorNativeApp();
-      const useLocalProxy = Boolean(raw.requiresReferer && !nativeApp && raw.proxyStreamUrl);
-      const playbackUrl = useLocalProxy
-        ? `${apiBaseUrl}${raw.proxyStreamUrl}`
-        : raw.url;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const res = await fetch(endpoint, {
+          method: "GET",
+          credentials: "include"
+        });
+        if (!res.ok) {
+          if (res.status >= 500 && attempt === 0) {
+            await new Promise((r) => setTimeout(r, 400));
+            continue;
+          }
+          return null;
+        }
+        const raw = (await res.json()) as {
+          provider: "bilibili" | "netease" | "qqmusic";
+          providerTrackId: string;
+          url: string;
+          mimeType: string;
+          requiresReferer: boolean;
+          proxyStreamUrl: string | null;
+          resolvedAt: string;
+        };
+        if (!raw?.url) {
+          return null;
+        }
+        const nativeDirect = supportsNativeBilibiliDirect();
+        const useLocalProxy = Boolean(raw.requiresReferer && !nativeDirect && raw.proxyStreamUrl);
+        const playbackUrl = useLocalProxy
+          ? `${apiBaseUrl}${raw.proxyStreamUrl}`
+          : raw.url;
 
-      const resolved: ResolvedRoomUpstream = {
-        provider: raw.provider,
-        providerTrackId: raw.providerTrackId,
-        url: raw.url,
-        playbackUrl,
-        mimeType: raw.mimeType,
-        requiresReferer: raw.requiresReferer,
-        isDirect: !useLocalProxy,
-        resolvedAt: raw.resolvedAt
-      };
-      upstreamCache.set(key, {
-        data: resolved,
-        expiresAtMs: Date.now() + upstreamClientCacheTtlMs
-      });
-      return resolved;
-    } catch {
-      return null;
+        const resolved: ResolvedRoomUpstream = {
+          provider: raw.provider,
+          providerTrackId: raw.providerTrackId,
+          url: raw.url,
+          playbackUrl,
+          mimeType: raw.mimeType,
+          requiresReferer: raw.requiresReferer,
+          isDirect: !useLocalProxy,
+          resolvedAt: raw.resolvedAt
+        };
+        upstreamCache.set(key, {
+          data: resolved,
+          expiresAtMs: Date.now() + upstreamClientCacheTtlMs
+        });
+        return resolved;
+      } catch {
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 400));
+          continue;
+        }
+        return null;
+      }
     }
+    return null;
   })().finally(() => {
     if (inFlightResolutions.get(key) === task) {
       inFlightResolutions.delete(key);
