@@ -17,8 +17,6 @@ import type {
 import type { RoomSocket } from "@/lib/network/ws-client";
 import { EmptyRoomState, RoomTransitionState } from "@/components/room/RoomPageStates";
 import { RoomDashboardView } from "@/components/room/RoomDashboardView";
-import { RequestRoomView } from "@/components/room/RequestRoomView";
-import { RadioRoomView } from "@/components/room/RadioRoomView";
 import type { CachedLibraryTrack, UploadedTrack } from "@/features/library/audio-utils";
 import type { LocalStorageSummary } from "@/features/upload/use-track-uploads";
 import { AppSidebar } from "@/components/shell";
@@ -164,11 +162,7 @@ function RoomWorkspaceBase({
   const currentTrackDuration = currentTrack?.durationMs ?? 0;
   const currentSourceOwnerNickname =
     resolveCurrentSourceNickname(roomSnapshot?.room.members ?? [], playback?.sourceSessionId ?? null);
-  const RoomView = roomSnapshot?.room.roomType === "request"
-    ? RequestRoomView
-    : roomSnapshot?.room.roomType === "radio"
-      ? RadioRoomView
-      : RoomDashboardView;
+  const RoomView = RoomDashboardView;
 
   return (
     <main className="relative box-border flex h-[calc(100*var(--app-dvh))] max-h-[calc(100*var(--app-dvh))] min-h-0 flex-col overflow-hidden bg-background pb-[var(--room-mobile-bottom-inset)] md:pl-60 lg:pb-[var(--room-desktop-bottom-inset)]" data-custom-layout-room-host="true">

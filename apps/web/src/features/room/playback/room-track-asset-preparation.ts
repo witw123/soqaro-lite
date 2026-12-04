@@ -17,13 +17,13 @@ import {
 import { notifyCacheLibraryChanged, toCachedLibraryFile } from "@/features/library/cache-library";
 import { prepareAudioAssets } from "@/features/library/audio-asset-builder";
 import type { AudioDecodeTaskPriority } from "@/features/library/audio-decode-queue";
-import { appSettingsChangeEvent, getAppSettings } from "@/features/settings/settings-store";
+import { getAppSettings } from "@/features/settings/settings-store";
 import {
   extensionForImportedMimeType,
   resolveImportedAudioMimeType,
   sanitizeFileName
 } from "@/features/upload/upload-import-helpers";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { getRoomUpcomingPreparationTracks } from "./room-queue-preload";
 
 export type TrackUnavailableReason = "source-missing" | "asset-corrupt" | "permission-denied";
@@ -36,10 +36,8 @@ const trackPreparationStates = new Map<string, RoomTrackDistributionState>();
 const trackUnavailableReasons = new Map<string, TrackUnavailableReason>();
 const autoPreparationFailures = new Map<string, { attempts: number; lastFailedAtMs: number }>();
 const listeners = new Set<() => void>();
-let preparationStoreRevision = 0;
 
 function notifyListeners() {
-  preparationStoreRevision += 1;
   for (const listener of listeners) {
     try {
       listener();
@@ -504,116 +502,13 @@ export function selectUpcomingTracksForAutoPreparation(input: {
  * 2. Upcoming playable queue tracks -> sequentially prepared in background without
  *    stalling on failed or offline-owned items
  */
-export function useRoomTrackAssetAutoPreparation(input: {
+export function useRoomTrackAssetAutoPreparation(_input: {
   roomId: string | null | undefined;
   roomSnapshot: RoomSnapshot | null | undefined;
   currentTrack: TrackMeta | null | undefined;
   activeSessionId: string | null | undefined;
 }) {
-  const { roomId, roomSnapshot, currentTrack, activeSessionId } = input;
-  const [streamingOnlyPlayback, setStreamingOnlyPlayback] = useState(
-    () => Boolean(getAppSettings().playback.streamingOnlyPlayback)
-  );
-  const [retryTick, setRetryTick] = useState(0);
-  const storeRevision = useSyncExternalStore(
-    subscribeTrackAssetPreparation,
-    () => preparationStoreRevision,
-    () => 0
-  );
-
-  useEffect(() => {
-    const syncSetting = () => {
-      setStreamingOnlyPlayback(Boolean(getAppSettings().playback.streamingOnlyPlayback));
-    };
-    const changeEvent = appSettingsChangeEvent ?? "soqaro-settings-change";
-    window.addEventListener(changeEvent, syncSetting);
-    window.addEventListener("storage", syncSetting);
-    return () => {
-      window.removeEventListener(changeEvent, syncSetting);
-      window.removeEventListener("storage", syncSetting);
-    };
-  }, []);
-
-  const upcomingTracks = roomSnapshot && activeSessionId && !streamingOnlyPlayback
-    ? selectUpcomingTracksForAutoPreparation({
-        roomSnapshot,
-        activeSessionId
-      })
-    : [];
-  const upcomingTracksRef = useRef(upcomingTracks);
-  upcomingTracksRef.current = upcomingTracks;
-  const upcomingPreparationKey = JSON.stringify(upcomingTracks.map((track) => [
-    track.id, track.fileHash, track.originalAsset?.assetId, track.playbackAsset?.assetId
-  ]));
-
-  useEffect(() => {
-    if (!roomSnapshot) return;
-    pruneStaleTrackPreparationRecords(new Set(roomSnapshot.tracks.map((track) => track.id)));
-  }, [roomSnapshot]);
-
-  useEffect(() => {
-    if (streamingOnlyPlayback || !roomSnapshot || !activeSessionId) return;
-    const ownedCandidateIds = getRoomUpcomingPreparationTracks(roomSnapshot)
-      .filter((track) => track.ownerSessionId === activeSessionId && !hasCompleteRoomAsset(track))
-      .map((track) => track.id);
-    const delayMs = getNextAutoPreparationRetryDelayMs(ownedCandidateIds);
-    if (delayMs === null) return;
-    const timer = window.setTimeout(() => {
-      setRetryTick((tick) => tick + 1);
-    }, delayMs + 50);
-    return () => window.clearTimeout(timer);
-  }, [roomSnapshot, activeSessionId, streamingOnlyPlayback, storeRevision, retryTick]);
-
-  // 1. Current track auto-preparation (high priority)
-  useEffect(() => {
-    if (streamingOnlyPlayback) return;
-    if (!roomId || !activeSessionId || !currentTrack) return;
-    if (currentTrack.ownerSessionId !== activeSessionId) return;
-    if (hasCompleteRoomAsset(currentTrack)) return;
-
-    const controller = new AbortController();
-    void ensureRoomTrackDistributionAsset(roomId, currentTrack, controller.signal).catch((err) => {
-      if (!controller.signal.aborted) {
-        console.warn(`[AssetPreparation] Failed to prepare current track "${currentTrack.title}":`, err);
-      }
-    });
-
-    return () => {
-      controller.abort();
-    };
-  }, [roomId, activeSessionId, currentTrack, streamingOnlyPlayback]);
-
-  // 2. Upcoming queue tracks auto-preparation (background priority)
-  useEffect(() => {
-    if (streamingOnlyPlayback) return;
-    if (!roomId || !activeSessionId) return;
-    const upcomingTracksToPrepare = upcomingTracksRef.current;
-
-    if (upcomingTracksToPrepare.length === 0) return;
-
-    const controller = new AbortController();
-    void (async () => {
-      for (const track of upcomingTracksToPrepare) {
-        if (controller.signal.aborted) break;
-        try {
-          await ensureRoomTrackDistributionAsset(roomId, track, controller.signal, {
-            priority: "low"
-          });
-        } catch (err) {
-          if (!controller.signal.aborted) {
-            console.warn(`[AssetPreparation] Background preparation failed for "${track.title}":`, err);
-          }
-        }
-      }
-    })();
-
-    return () => {
-      controller.abort();
-    };
-  }, [
-    roomId,
-    activeSessionId,
-    upcomingPreparationKey,
-    streamingOnlyPlayback
-  ]);
+  // Soqaro Lite streams directly from upstream CDNs on playback and does not
+  // download or transcode room tracks into P2P Opus assets.
+  return;
 }

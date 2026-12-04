@@ -6,9 +6,7 @@ import { MemberPermissionControls } from "@/components/room/MembersPanel";
 import { RoomDialog } from "./RoomDialog";
 import {
   type CreateRoomForm,
-  emptyCreateRoomForm,
-  roomTypeDescription,
-  roomTypeLabel
+  emptyCreateRoomForm
 } from "./room-home-types";
 
 export function CreateRoomDialogModal({
@@ -48,6 +46,7 @@ export function CreateRoomDialogModal({
     const finalName = form.name.trim() || defaultRoomName || "音乐房间";
     onSubmit({
       ...form,
+      roomType: "interactive",
       name: finalName,
       password: trimmedPassword
     });
@@ -79,33 +78,6 @@ export function CreateRoomDialogModal({
               type="button"
             >
               {visibility === "public" ? "公开房间" : "私密房间"}
-            </button>
-          ))}
-        </div>
-        <div aria-label="选择房间用途" className="flex flex-col gap-2" role="group">
-          {(["interactive", "request", "radio"] as const).map((roomType) => (
-            <button
-              aria-pressed={form.roomType === roomType}
-              className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border px-4 py-3 text-left transition cursor-pointer ${
-                form.roomType === roomType
-                  ? "border-accent bg-accent/10 shadow-xs"
-                  : "border-surface-border bg-surface/20 hover:border-white/20 hover:bg-surface-hover"
-              }`}
-              key={roomType}
-              onClick={() => setForm((current) => ({ ...current, roomType }))}
-              type="button"
-            >
-              <span>
-                <span className="block text-sm font-semibold text-foreground">
-                  {roomTypeLabel(roomType)}
-                </span>
-                <span className="mt-1 block text-xs leading-5 text-foreground-muted">
-                  {roomTypeDescription(roomType)}
-                </span>
-              </span>
-              {form.roomType === roomType ? (
-                <span className="text-xs font-semibold text-accent">已选择</span>
-              ) : null}
             </button>
           ))}
         </div>
@@ -164,35 +136,27 @@ export function CreateRoomDialogModal({
             value={form.password}
           />
         </label>
-        {form.roomType === "interactive" ? (
-          <div className="flex flex-col gap-2">
-            <div>
-              <span className="block text-sm text-foreground">新成员默认权限</span>
-              <span className="mt-1 block text-xs text-foreground-muted">
-                控制新成员首次进入房间时可以使用的功能。
-              </span>
-            </div>
-            <MemberPermissionControls
-              disabled={isPending}
-              onChange={(permission, checked) =>
-                setForm((current) => ({
-                  ...current,
-                  newMemberPermissions: {
-                    ...current.newMemberPermissions,
-                    [permission]: checked
-                  }
-                }))
-              }
-              permissions={form.newMemberPermissions}
-            />
+        <div className="flex flex-col gap-2">
+          <div>
+            <span className="block text-sm text-foreground">新成员默认权限</span>
+            <span className="mt-1 block text-xs text-foreground-muted">
+              控制新成员首次进入房间时可以使用的功能。
+            </span>
           </div>
-        ) : (
-          <div className="border border-surface-border bg-surface/20 px-3 py-2.5 text-xs leading-5 text-foreground-muted">
-            {form.roomType === "request"
-              ? "成员可提交点歌，只有房主能够导入、审核与控制播放。"
-              : "房主负责节目单和播放控制，听众以收听、查看节目预告和发送反应为主。"}
-          </div>
-        )}
+          <MemberPermissionControls
+            disabled={isPending}
+            onChange={(permission, checked) =>
+              setForm((current) => ({
+                ...current,
+                newMemberPermissions: {
+                  ...current.newMemberPermissions,
+                  [permission]: checked
+                }
+              }))
+            }
+            permissions={form.newMemberPermissions}
+          />
+        </div>
         {displayedError ? (
           <p
             className="rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-300 animate-fade-in"

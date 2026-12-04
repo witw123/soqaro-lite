@@ -123,11 +123,11 @@ export function RoomLyricsPanel({
   const lineAlignmentClass = align === "left" ? "ml-0 mr-auto justify-start text-left" : "mx-auto justify-center text-center";
   const canToggleTranslation = translatedLines.length > 0 && Boolean(onToggleTranslation);
   const canToggleRomanized = romanizedLines.length > 0 && Boolean(onToggleRomanized);
-  const lyricScrollPaddingClass = showControls
-    ? mobile
-      ? "pl-2 pr-14"
-      : "pl-2 pr-16 sm:pl-3 sm:pr-20"
-    : "px-2 sm:px-3";
+  const lyricScrollPaddingClass = mobile
+    ? "px-5"
+    : showControls
+      ? "pl-2 pr-16 sm:pl-3 sm:pr-20"
+      : "px-2 sm:px-3";
   const panelHeightClass = immersive || mobile
     ? "h-full min-h-0 max-h-none"
     : isSevenLineView
@@ -193,16 +193,16 @@ export function RoomLyricsPanel({
   return (
     <section
       aria-label="歌词"
-      className={`pointer-events-auto relative z-20 mx-auto flex w-full ${immersive || mobile ? "max-w-none" : "max-w-[min(100%,34rem)]"} ${immersive || mobile ? "flex-1 self-stretch" : "flex-none"} flex-col overflow-hidden pl-3 pr-0 ${frozen ? "" : "animate-fade-in"} sm:pl-6 sm:pr-0 ${panelHeightClass} ${className ?? ""}`}
+      className={`pointer-events-auto relative z-20 mx-auto flex w-full ${immersive || mobile ? "max-w-none" : "max-w-[min(100%,34rem)]"} ${immersive || mobile ? "flex-1 self-stretch" : "flex-none"} flex-col overflow-hidden ${mobile ? "px-0" : "pl-3 pr-0 sm:pl-6 sm:pr-0"} ${frozen ? "" : "animate-fade-in"} ${panelHeightClass} ${className ?? ""}`}
       data-testid="room-lyrics-panel"
     >
-      {showControls && (canToggleTranslation || canToggleRomanized || Boolean(onOffsetChange)) ? (
+      {!mobile && showControls && (canToggleTranslation || canToggleRomanized || Boolean(onOffsetChange)) ? (
         <div className="absolute right-3.5 top-1/2 z-10 flex -translate-y-1/2 flex-col items-center gap-1.5 sm:right-5">
           {!isChineseLyrics && canToggleTranslation ? (
             <button
               aria-label={showTranslation ? "关闭翻译" : "开启翻译"}
               aria-pressed={showTranslation}
-              className={`flex h-8 w-8 items-center justify-center rounded-full border text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-30 ${
+              className={`flex h-8 w-8 items-center justify-center rounded-full border-[0.5px] text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-30 ${
                 showTranslation ? "border-accent bg-accent/15 text-accent" : "border-surface-border bg-surface/50 text-foreground-muted hover:border-surface-border hover:bg-surface-hover hover:text-foreground"
               }`}
               disabled={!canToggleTranslation}
@@ -217,7 +217,7 @@ export function RoomLyricsPanel({
             <button
               aria-label={showRomanized ? "关闭罗马音" : "开启罗马音"}
               aria-pressed={showRomanized}
-              className={`flex h-8 w-8 items-center justify-center rounded-full border text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-30 ${
+              className={`flex h-8 w-8 items-center justify-center rounded-full border-[0.5px] text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-30 ${
                 showRomanized ? "border-accent bg-accent/15 text-accent" : "border-surface-border bg-surface/50 text-foreground-muted hover:border-surface-border hover:bg-surface-hover hover:text-foreground"
               }`}
               disabled={!canToggleRomanized}
@@ -229,7 +229,7 @@ export function RoomLyricsPanel({
             </button>
           ) : null}
           {onOffsetChange ? (
-            <div className="flex flex-col items-center gap-0.5 rounded-xl border border-surface-border bg-surface/50 p-1 backdrop-blur-sm shadow-xs">
+            <div className="flex flex-col items-center gap-0.5 rounded-xl border-[0.5px] border-surface-border bg-surface/50 p-1 backdrop-blur-sm">
               <button
                 aria-label="歌词提前 0.5 秒"
                 className="flex h-5 w-5 items-center justify-center rounded-md text-xs font-mono text-foreground-muted hover:bg-surface-hover hover:text-foreground transition-colors"
@@ -266,7 +266,7 @@ export function RoomLyricsPanel({
       <div className="relative min-h-0 flex-1 overflow-hidden" data-testid="room-lyrics-lines">
         <div
           ref={scrollContainerRef}
-          className={`custom-scrollbar h-full touch-pan-y overflow-y-auto ${lyricScrollPaddingClass}`}
+          className={`${mobile ? "hide-scrollbar" : "custom-scrollbar"} h-full touch-pan-y overflow-y-auto ${lyricScrollPaddingClass}`}
           style={{
             paddingTop: "clamp(2rem, 32%, 7.5rem)",
             paddingBottom: "clamp(2rem, 32%, 7.5rem)"
@@ -357,7 +357,7 @@ export function RoomLyricsPanel({
                       }
                       if (progress <= 0) {
                         return (
-                          <span key={`${line.id}:word:${wordIndex}`} className="inline-block whitespace-pre opacity-30">
+                          <span key={`${line.id}:word:${wordIndex}`} className="inline-block whitespace-pre opacity-55">
                             {word.text}
                           </span>
                         );
@@ -368,7 +368,7 @@ export function RoomLyricsPanel({
                           className="inline-block whitespace-pre text-transparent"
                           key={`${line.id}:word:${wordIndex}`}
                           style={{
-                            backgroundImage: `linear-gradient(to right, var(--foreground) 0%, var(--foreground) ${(progress * 100).toFixed(1)}%, color-mix(in srgb, var(--foreground) 30%, transparent) ${(progress * 100).toFixed(1)}%, color-mix(in srgb, var(--foreground) 30%, transparent) 100%)`,
+                            backgroundImage: `linear-gradient(to right, var(--foreground) 0%, var(--foreground) ${(progress * 100).toFixed(1)}%, color-mix(in srgb, var(--foreground) 55%, transparent) ${(progress * 100).toFixed(1)}%, color-mix(in srgb, var(--foreground) 55%, transparent) 100%)`,
                             backgroundClip: "text",
                             WebkitBackgroundClip: "text",
                             WebkitBoxDecorationBreak: "clone",
@@ -401,6 +401,66 @@ export function RoomLyricsPanel({
         )}
         </div>
       </div>
+      {mobile && showControls && (canToggleTranslation || canToggleRomanized || Boolean(onOffsetChange)) ? (
+        <div className="flex shrink-0 items-center justify-center gap-2 pt-2 pb-1">
+          {!isChineseLyrics && canToggleTranslation ? (
+            <button
+              aria-label={showTranslation ? "关闭翻译" : "开启翻译"}
+              aria-pressed={showTranslation}
+              className={`flex h-7 items-center justify-center rounded-full border-[0.5px] px-2.5 text-xs font-medium transition-colors ${
+                showTranslation ? "border-accent bg-accent/15 text-accent" : "border-surface-border bg-surface/40 text-foreground-muted"
+              }`}
+              onClick={onToggleTranslation}
+              type="button"
+            >
+              译
+            </button>
+          ) : null}
+          {!isChineseLyrics && canToggleRomanized ? (
+            <button
+              aria-label={showRomanized ? "关闭罗马音" : "开启罗马音"}
+              aria-pressed={showRomanized}
+              className={`flex h-7 items-center justify-center rounded-full border-[0.5px] px-2.5 text-xs font-medium transition-colors ${
+                showRomanized ? "border-accent bg-accent/15 text-accent" : "border-surface-border bg-surface/40 text-foreground-muted"
+              }`}
+              onClick={onToggleRomanized}
+              type="button"
+            >
+              音
+            </button>
+          ) : null}
+          {onOffsetChange ? (
+            <div className="inline-flex items-center gap-1 rounded-full border-[0.5px] border-surface-border bg-surface/40 px-1.5 py-0.5">
+              <button
+                aria-label="歌词推迟 0.5 秒"
+                className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-mono text-foreground-muted active:bg-surface-hover"
+                onClick={() => onOffsetChange(offsetMs - 500)}
+                type="button"
+              >
+                -
+              </button>
+              <button
+                aria-label="重置歌词时间"
+                className={`px-1.5 text-xs tabular-nums font-mono ${
+                  offsetMs !== 0 ? "text-accent font-semibold" : "text-foreground-muted"
+                }`}
+                onClick={() => onOffsetChange(0)}
+                type="button"
+              >
+                {offsetMs !== 0 ? `${offsetMs > 0 ? "+" : ""}${(offsetMs / 1000).toFixed(1)}s` : "±0s"}
+              </button>
+              <button
+                aria-label="歌词提前 0.5 秒"
+                className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-mono text-foreground-muted active:bg-surface-hover"
+                onClick={() => onOffsetChange(offsetMs + 500)}
+                type="button"
+              >
+                +
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }

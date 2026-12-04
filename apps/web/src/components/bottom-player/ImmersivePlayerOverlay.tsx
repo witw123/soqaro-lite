@@ -1070,5 +1070,6 @@ function ImmersiveLyrics({
 function getSourceLabel(sourceType: TrackMeta["sourceType"]) {
   if (sourceType === "netease") return "网易云音乐";
   if (sourceType === "qqmusic") return "QQ音乐";
-  return "本地音频";
+  if (sourceType === "bilibili") return "哔哩哔哩";
+  return "在线音源";
 }

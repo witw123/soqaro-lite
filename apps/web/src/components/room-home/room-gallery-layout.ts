@@ -4,9 +4,7 @@ export type RoomFilterValue = "all" | RoomType;
 
 export const ROOM_FILTER_ORDER: readonly RoomFilterValue[] = [
   "all",
-  "interactive",
-  "request",
-  "radio"
+  "interactive"
 ];
 
 export type RoomChannelSignalTheme = {
