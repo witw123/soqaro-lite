@@ -669,6 +669,7 @@ export class RoomController {
     const userId = await this.getCurrentUserId(sessionToken);
     try {
       const saved = await this.roomMediaCache.saveMediaStream(roomId, trackId, request, contentType);
+      this.roomMediaCache.recordUploadEvent(roomId, userId, saved.sizeBytes, saved.contentType);
       this.logger.log(`media.uploaded room=${roomId} track=${trackId} user=${userId} bytes=${saved.sizeBytes} type=${saved.contentType}`);
       return { ok: true, ...saved };
     } catch (error) {
@@ -690,6 +691,7 @@ export class RoomController {
       this.logger.warn(`media.stream.miss room=${roomId} track=${trackId} user=${userId}`);
       throw new NotFoundException("Room track media not uploaded yet.");
     }
+    this.roomMediaCache.recordStreamHit(roomId, userId, rangeHeader);
     this.logger.log(`media.stream.hit room=${roomId} track=${trackId} user=${userId} bytes=${info.sizeBytes} range=${rangeHeader ?? "full"}`);
 
     response.setHeader("Accept-Ranges", "bytes");
@@ -714,5 +716,45 @@ export class RoomController {
     response.status(200);
     response.setHeader("Content-Length", String(info.sizeBytes));
     this.roomMediaCache.createMediaReadStream(info.filePath).pipe(response);
+  }
+
+  @Post(":roomId/diagnostics/report")
+  async reportRoomDiagnostics(
+    @Param("roomId") roomId: string,
+    @Headers("x-session-token") sessionToken: string | undefined,
+    @Body()
+    body: {
+      trackId?: string | null;
+      playbackState?: string;
+      audioPath?: string;
+      driftMs?: number | null;
+      bufferedSec?: number | null;
+      lastError?: string | null;
+    }
+  ) {
+    const userId = await this.getCurrentUserId(sessionToken);
+    this.roomMediaCache.recordMemberReport(roomId, {
+      userId,
+      trackId: typeof body?.trackId === "string" ? body.trackId : null,
+      playbackState: typeof body?.playbackState === "string" ? body.playbackState : "idle",
+      audioPath: typeof body?.audioPath === "string" ? body.audioPath : "unknown",
+      driftMs: typeof body?.driftMs === "number" && Number.isFinite(body.driftMs) ? body.driftMs : null,
+      bufferedSec: typeof body?.bufferedSec === "number" && Number.isFinite(body.bufferedSec) ? body.bufferedSec : null,
+      lastError: typeof body?.lastError === "string" && body.lastError.trim() ? body.lastError.trim() : null
+    });
+    return { ok: true };
+  }
+
+  @Get(":roomId/diagnostics")
+  async getRoomDiagnostics(
+    @Param("roomId") roomId: string,
+    @Headers("x-session-token") sessionToken: string | undefined,
+    @Query("trackId") trackId?: string
+  ) {
+    await this.getCurrentUserId(sessionToken);
+    return this.roomMediaCache.getRoomDiagnostics(
+      roomId,
+      typeof trackId === "string" && trackId.trim() ? trackId.trim() : null
+    );
   }
 }

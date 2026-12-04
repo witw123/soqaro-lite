@@ -493,19 +493,15 @@ export function createRoomDataMeshRuntime(input: {
   );
 
   input.meshRef.current = mesh;
-  mesh.setStatsSamplingMode(
-    !input.currentTrackId || (!input.isPageVisible && input.playbackStatus !== "playing")
-      ? "off"
-      : "steady"
-  );
+  // Soqaro Lite distributes audio over local HTTP Range streaming and room state
+  // over Socket.IO. Keep WebRTC P2P dialing disabled to avoid useless ICE/STUN
+  // reconnect loops on LAN/VPN and mobile devices.
+  mesh.setStatsSamplingMode("off");
 
   const resyncRealtimePeers = (
-    members: Array<{ peerId: string | null }> = input.currentRoomRef.current?.room.members ?? []
+    _members: Array<{ peerId: string | null }> = input.currentRoomRef.current?.room.members ?? []
   ) => {
-    const remotePeerIds = members
-      .map((member) => member.peerId)
-      .filter((memberPeerId): memberPeerId is string => !!memberPeerId && memberPeerId !== input.peerId);
-    void mesh.syncPeers(remotePeerIds).catch(input.reportMeshResyncFailure);
+    void mesh.syncPeers([]).catch(input.reportMeshResyncFailure);
   };
 
   return { mesh, resyncRealtimePeers };

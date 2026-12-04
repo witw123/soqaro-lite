@@ -321,6 +321,8 @@ function RoomManagementContent(props: RoomLayoutProps & { activeTab: ManagementT
   }
   return (
     <MembersTabPanel
+      roomId={props.roomSnapshot.room.id}
+      currentTrackId={props.currentTrack?.id ?? null}
       members={props.roomSnapshot.room.members}
       peerDiagnostics={props.peerDiagnostics}
       peerRecentEvents={props.peerRecentEvents}

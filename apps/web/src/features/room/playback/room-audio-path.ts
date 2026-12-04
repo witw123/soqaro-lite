@@ -29,7 +29,8 @@ import { resolveProviderTrackSource } from "@/features/library/provider-track-id
 import { providerDisplayName } from "@/lib/domain/provider-labels";
 
 export const localAudioSeekToleranceSeconds = 0.35;
-const localAudioMetadataTimeoutMs = 8_000;
+export const httpStreamSeekToleranceSeconds = 1.2;
+const localAudioMetadataTimeoutMs = 12_000;
 export const playbackEndedRetryCooldownMs = 2_500;
 
 export type PlaybackEndedAdvanceState = {
@@ -205,6 +206,7 @@ export type LocalAudioResolution = {
   key: string | null;
   status: LocalAudioResolutionStatus;
   file: Blob | null;
+  streamUrl?: string | null;
   loudness?: TrackLoudness;
   error: string | null;
 };
@@ -216,12 +218,13 @@ export function hasCurrentLocalAudio(
   return requestedKey !== null &&
     resolution.key === requestedKey &&
     resolution.status === "available" &&
-    resolution.file !== null;
+    (resolution.file !== null || Boolean(resolution.streamUrl));
 }
 
 export type LocalAudioObjectUrl = {
   key: string;
   url: string;
+  isObjectUrl?: boolean;
 };
 
 export function resolveRoomAudioPositionMs(
@@ -235,7 +238,7 @@ export function resolveRoomAudioPositionMs(
 export function alignLocalAudioToRoom(
   audio: Pick<HTMLAudioElement, "currentTime" | "duration">,
   playback: Pick<PlaybackSnapshot, "status" | "positionMs" | "startedAt" | "startAt">,
-  options: { force?: boolean; durationMs?: number; nowMs?: number } = {}
+  options: { force?: boolean; durationMs?: number; nowMs?: number; toleranceSeconds?: number } = {}
 ) {
   const durationMs = Number.isFinite(audio.duration) && audio.duration > 0
     ? audio.duration * 1000
@@ -245,10 +248,11 @@ export function alignLocalAudioToRoom(
     durationMs,
     options.nowMs ?? getRoomPlaybackClockNowMs()
   ) / 1000;
+  const tolerance = options.toleranceSeconds ?? localAudioSeekToleranceSeconds;
   if (
     options.force ||
     !Number.isFinite(audio.currentTime) ||
-    Math.abs(audio.currentTime - targetSeconds) >= localAudioSeekToleranceSeconds
+    Math.abs(audio.currentTime - targetSeconds) >= tolerance
   ) {
     audio.currentTime = targetSeconds;
   }

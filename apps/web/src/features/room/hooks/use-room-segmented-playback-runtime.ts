@@ -51,6 +51,7 @@ import {
 import {
   alignLocalAudioToRoom,
   canClientAdvanceAtTrackEnd,
+  httpStreamSeekToleranceSeconds,
   isAudioPlaybackBlockedError,
   hasCurrentLocalAudio,
   isNativeLocalAudioAtNaturalEnd,
@@ -81,8 +82,9 @@ import {
 import { hasPlaybackTimelineAdvanced } from "@/features/room/hooks/room-actions-helpers";
 import { resolveCurrentSourcePeerId } from "@/features/room/hooks/use-room-page-derived";
 import {
-  fetchRoomTrackMediaWithRetry,
-  uploadRoomTrackMedia
+  reportLitePlaybackDiagnostic,
+  uploadRoomTrackMedia,
+  waitForRoomTrackMediaReady
 } from "@/lib/network/room-media-http";
 
 const mediaPlaybackCommitIntervalMs = 500;
@@ -265,8 +267,9 @@ export function useRoomSegmentedPlaybackRuntime(input: {
       key: null as string | null,
       status: "idle" as LocalAudioResolutionStatus,
       file: null as Blob | null,
+      streamUrl: null as string | null,
       error: null as string | null
-    } satisfies LocalAudioResolution
+    } as LocalAudioResolution
   });
   runtimeInputRef.current = {
     ...input,
@@ -506,7 +509,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     if (
       existingResolution.key === localAudioTrackKey &&
       existingResolution.status === "available" &&
-      existingResolution.file !== null
+      (existingResolution.file !== null || Boolean(existingResolution.streamUrl))
     ) {
       return;
     }
@@ -526,30 +529,40 @@ export function useRoomSegmentedPlaybackRuntime(input: {
         key: localAudioTrackKey,
         status: "checking",
         file: null,
+        streamUrl: null,
         loudness: undefined,
         error: null
       };
     });
     void localAudioPreloader.get(track).then(async (localFile) => {
       if (cancelled) return;
-      let resolvedFile: Blob | null = localFile;
+      const resolvedFile: Blob | null = localFile;
+      let resolvedStreamUrl: string | null = null;
 
       if (resolvedFile && roomId) {
         // Host/owner shares the raw audio with the local host server so LAN/VPN
-        // listeners can stream directly over HTTP without WebRTC NAT issues.
+        // listeners can stream directly via HTTP Range without WebRTC NAT issues.
         void uploadRoomTrackMedia(roomId, track.id, resolvedFile);
       } else if (!resolvedFile && roomId && !input.isCurrentSource) {
-        resolvedFile = await fetchRoomTrackMediaWithRetry(roomId, track.id);
+        resolvedStreamUrl = await waitForRoomTrackMediaReady(
+          roomId,
+          track.id,
+          loudnessController.signal
+        );
         if (cancelled) return;
       }
 
+      const isAvailable = Boolean(resolvedFile || resolvedStreamUrl);
       setLocalAudioResolution({
         key: localAudioTrackKey,
-        status: resolvedFile ? "available" : "missing",
+        status: isAvailable ? "available" : "missing",
         file: resolvedFile,
+        streamUrl: resolvedStreamUrl,
         ...(track.loudness ? { loudness: track.loudness } : {}),
         error: null
       });
+      // Only run client-side loudness decoding on local files; skip for HTTP
+      // Range streams so mobile devices do not decode the full file on CPU.
       if (!track.loudness && resolvedFile) {
         void analyzeAudioBlobLoudness(resolvedFile, {
           cacheKey: track.fileHash,
@@ -567,6 +580,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
         key: localAudioTrackKey,
         status: "missing",
         file: null,
+        streamUrl: null,
         error: error instanceof Error && error.message.trim()
           ? error.message
           : "本地音频文件读取失败。"
@@ -876,9 +890,9 @@ export function useRoomSegmentedPlaybackRuntime(input: {
       }
     }
 
-    const objectUrl = localAudioObjectUrlRef.current?.url;
-    if (objectUrl) {
-      URL.revokeObjectURL(objectUrl);
+    const currentEntry = localAudioObjectUrlRef.current;
+    if (currentEntry?.url && currentEntry.isObjectUrl !== false) {
+      URL.revokeObjectURL(currentEntry.url);
     }
     localAudioObjectUrlRef.current = null;
     localAudioReadyKeyRef.current = null;
@@ -1234,9 +1248,13 @@ export function useRoomSegmentedPlaybackRuntime(input: {
       const localAudio = runtime.usesNativeLocalAudio
         ? runtime.localAudioResolution.file
         : null;
+      const localStreamUrl = runtime.usesNativeLocalAudio
+        ? runtime.localAudioResolution.streamUrl ?? null
+        : null;
+      const isHttpStream = !localAudio && Boolean(localStreamUrl);
       const localAudioKey = runtime.localAudioResolution.key;
-      if (localAudio && localAudioKey) {
-        runtime.setMediaPlaybackEnabled(runtime.isCurrentSource);
+      if ((localAudio || localStreamUrl) && localAudioKey) {
+        runtime.setMediaPlaybackEnabled(false);
         const totalUnitCount = runtime.playbackAsset?.unitCount ?? 0;
         const hasActiveTimeline = roomPlayback?.currentTrackId === runtime.currentTrack?.id;
         missingMediaSinceRef.current = null;
@@ -1286,6 +1304,7 @@ export function useRoomSegmentedPlaybackRuntime(input: {
               current.localAudioResolution.key === localAudioKey &&
               current.usesNativeLocalAudio &&
               current.localAudioResolution.file === localAudio &&
+              (current.localAudioResolution.streamUrl ?? null) === localStreamUrl &&
               currentPlayback !== null &&
               resolveLocalAudioTimelineKey(
                 currentPlayback,
@@ -1298,10 +1317,22 @@ export function useRoomSegmentedPlaybackRuntime(input: {
           }
           if (localAudioObjectUrlRef.current?.key !== localAudioKey) {
             clearLocalAudioSource(audio);
-            localAudioObjectUrlRef.current = {
-              key: localAudioKey,
-              url: URL.createObjectURL(localAudio)
-            };
+            if (localAudio) {
+              localAudioObjectUrlRef.current = {
+                key: localAudioKey,
+                url: URL.createObjectURL(localAudio),
+                isObjectUrl: true
+              };
+            } else if (localStreamUrl) {
+              const resolvedUrl = typeof window !== "undefined"
+                ? new URL(localStreamUrl, window.location.origin).href
+                : localStreamUrl;
+              localAudioObjectUrlRef.current = {
+                key: localAudioKey,
+                url: resolvedUrl,
+                isObjectUrl: false
+              };
+            }
           }
           const objectUrl = localAudioObjectUrlRef.current?.url;
           if (!objectUrl) {
@@ -1404,10 +1435,13 @@ export function useRoomSegmentedPlaybackRuntime(input: {
             elementDurationSeconds,
             targetPositionSeconds
           });
+          const seekTolerance = isHttpStream
+            ? httpStreamSeekToleranceSeconds
+            : localAudioSeekToleranceSeconds;
           const needsSeek =
             !atNaturalEnd &&
             (!Number.isFinite(audio.currentTime) ||
-              Math.abs(audio.currentTime - targetSeconds) >= localAudioSeekToleranceSeconds ||
+              Math.abs(audio.currentTime - targetSeconds) >= seekTolerance ||
               (wasEnded && elementDurationSeconds > 0 && targetSeconds < elementDurationSeconds - 0.1));
           if (
             !atNaturalEnd &&
@@ -1544,11 +1578,17 @@ export function useRoomSegmentedPlaybackRuntime(input: {
             const playback = current.roomSnapshot!.room.playback;
             alignLocalAudioToRoom(audio, playback, {
               force,
-              durationMs: current.currentTrack?.durationMs
+              durationMs: current.currentTrack?.durationMs,
+              toleranceSeconds: seekTolerance
             });
           };
+          const localUsesWebAudioGraph = activeRuntime.isCurrentSource ||
+            roomAudioOutput.hasLocalAudioElementSource(audio);
           const result = await roomAudioOutput.playElement(audio, {
             force: shouldForceSync || wasEnded,
+            resumeAudioContext: localUsesWebAudioGraph,
+            requireRunningAudioContext: localUsesWebAudioGraph,
+            allowMutedFallback: false,
             // AudioContext resume can be asynchronous. Check again directly
             // before element.play() so a pause or seek cannot revive this old
             // local-cache request after the room timeline has moved on.
@@ -2348,6 +2388,58 @@ export function useRoomSegmentedPlaybackRuntime(input: {
     isCurrentSource: input.isCurrentSource,
     nativeLocalAudio: usesNativeLocalAudio
   });
+  const liteAudioPath = localAudioResolution.streamUrl && !localAudioResolution.file
+    ? "http-stream"
+    : audioPath;
+
+  useEffect(() => {
+    if (!roomId) return;
+    const sendReport = () => {
+      const audio = audioRef.current;
+      const playbackSnap = runtimeInputRef.current.roomSnapshot?.room.playback ?? null;
+      let driftMs: number | null = null;
+      let bufferedSec: number | null = null;
+      if (audio && playbackSnap?.status === "playing" && Number.isFinite(audio.currentTime)) {
+        const targetMs = resolveRoomAudioPositionMs(
+          playbackSnap,
+          getRoomPlaybackClockNowMs(),
+          runtimeInputRef.current.playbackBarrier
+        );
+        driftMs = Math.round(audio.currentTime * 1000 - targetMs);
+        if (audio.buffered.length > 0) {
+          for (let i = 0; i < audio.buffered.length; i += 1) {
+            if (
+              audio.currentTime >= audio.buffered.start(i) - 0.5 &&
+              audio.currentTime <= audio.buffered.end(i) + 0.5
+            ) {
+              bufferedSec = Math.max(0, Number((audio.buffered.end(i) - audio.currentTime).toFixed(1)));
+              break;
+            }
+          }
+        }
+      }
+      void reportLitePlaybackDiagnostic(roomId, {
+        trackId: input.currentTrack?.id ?? null,
+        playbackState: visiblePlayback.state,
+        audioPath: liteAudioPath,
+        driftMs,
+        bufferedSec,
+        lastError: visiblePlayback.lastError ?? null
+      });
+    };
+
+    sendReport();
+    const timer = window.setInterval(sendReport, 3_500);
+    return () => window.clearInterval(timer);
+  }, [
+    audioRef,
+    input.currentTrack?.id,
+    liteAudioPath,
+    roomId,
+    visiblePlayback.lastError,
+    visiblePlayback.state
+  ]);
+
   const effectivePlayback = visiblePlayback;
   const coarsePlayback: RoomCoarsePlaybackState = useMemo(
     () => ({

@@ -13,6 +13,8 @@ import { MembersPanel } from "./MembersPanel";
 import { MeshStatusPanel } from "./MeshStatusPanel";
 
 type MembersTabPanelProps = {
+  roomId: string;
+  currentTrackId: string | null;
   members: RoomMember[];
   now?: number;
   activeSessionId: string | null;
@@ -31,6 +33,8 @@ type MembersTabPanelProps = {
 };
 
 function MembersTabPanelBase({
+  roomId,
+  currentTrackId,
   members,
   now,
   activeSessionId,
@@ -68,6 +72,8 @@ function MembersTabPanelBase({
       />
 
       <MeshStatusPanel
+        roomId={roomId}
+        currentTrackId={currentTrackId}
         members={members}
         activeSessionId={activeSessionId}
         peerDiagnostics={peerDiagnostics}
