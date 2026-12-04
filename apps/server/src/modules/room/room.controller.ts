@@ -561,6 +561,11 @@ export class RoomController {
   }
 
   private async validateTrackAssets(payload: RegisterTrackRequest | PrepareTrackAssetRequest) {
+    if (!payload.originalAsset && !payload.playbackAsset) {
+      // Soqaro Lite registers online tracks with metadata only and resolves
+      // upstream audio URLs on demand at playback time.
+      return;
+    }
     if (!payload.originalAsset || !payload.playbackAsset) {
       throw new BadRequestException("P2P v4 tracks require original and playback assets.");
     }

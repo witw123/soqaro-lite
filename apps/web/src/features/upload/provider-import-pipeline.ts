@@ -1,11 +1,12 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import type {
-  AuthSession,
-  ProviderTrackCandidate,
-  RegisterTrackRequest,
-  RoomSnapshot,
-  TrackMeta,
-  TrackSourceType
+import {
+  isSafeArtworkUrl,
+  type AuthSession,
+  type ProviderTrackCandidate,
+  type RegisterTrackRequest,
+  type RoomSnapshot,
+  type TrackMeta,
+  type TrackSourceType
 } from "@soqaro/shared";
 import { soqaroApi } from "@/lib/network/soqaro-api";
 import type { UploadedTrack } from "@/features/library/audio-utils";
@@ -87,13 +88,22 @@ export async function importProviderTracks(input: {
   try {
     const payloads: RegisterTrackRequest[] = pendingCandidates.map((candidate) => {
       const sourceRef = buildProviderSourceRef(sourceType, candidate.providerTrackId);
+      const maxDurationMs = 3 * 60 * 60 * 1000;
       const durationMs =
         typeof candidate.durationMs === "number" && Number.isFinite(candidate.durationMs) && candidate.durationMs >= 0
-          ? Math.round(candidate.durationMs)
+          ? Math.min(maxDurationMs, Math.round(candidate.durationMs))
           : 0;
+      const rawArtwork = candidate.artworkUrl?.trim() ?? "";
+      const normalizedArtwork = rawArtwork.startsWith("//")
+        ? `https:${rawArtwork}`
+        : rawArtwork;
+      const safeArtworkUrl =
+        normalizedArtwork && normalizedArtwork.length <= 4096 && isSafeArtworkUrl(normalizedArtwork)
+          ? normalizedArtwork
+          : null;
       return {
-        title: (candidate.title || "未命名曲目").trim().slice(0, 240),
-        artist: (candidate.artist || "未知歌手").trim().slice(0, 240),
+        title: (candidate.title?.trim() || "未命名曲目").slice(0, 240),
+        artist: (candidate.artist?.trim() || "未知歌手").slice(0, 240),
         album: candidate.album?.trim() ? candidate.album.trim().slice(0, 240) : null,
         durationMs,
         bitrate: null,
@@ -101,7 +111,9 @@ export async function importProviderTracks(input: {
         codec: null,
         mimeType: sourceType === "bilibili" ? "audio/mp4" : "audio/mpeg",
         fileHash: `upstream:${sourceType}:${candidate.providerTrackId}`.slice(0, 256),
-        artworkUrl: candidate.artworkUrl ?? null,
+        artworkUrl: safeArtworkUrl,
+        ownerSessionId: activeSession.userId,
+        ownerNickname: activeSession.nickname,
         sourceType,
         sourceRef
       };
