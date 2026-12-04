@@ -171,6 +171,7 @@ export class LocalServiceManager {
         admin: `http://localhost:${this.listenPort}/admin`
       },
       db,
+      clients: this.proxyServer?.getConnectedClients?.() ?? [],
       memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024)
     };
   }

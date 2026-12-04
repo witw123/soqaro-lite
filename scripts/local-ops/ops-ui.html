@@ -473,6 +473,14 @@
 
         <div class="panel">
           <div class="panel-head">
+            <h2 class="panel-title">已连接设备</h2>
+            <span id="clientCount" class="kv-label">0 台</span>
+          </div>
+          <div id="clientList" class="url-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
             <h2 class="panel-title">运行状态与数据</h2>
             <a class="btn-link ghost" href="/api/backup">备份数据库</a>
           </div>
@@ -585,6 +593,41 @@
       return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
     }
 
+    function formatAgo(tsMs) {
+      const diff = Math.max(0, Math.floor((Date.now() - tsMs) / 1000));
+      if (diff < 5) return "刚刚";
+      if (diff < 60) return `${diff}秒前`;
+      const min = Math.floor(diff / 60);
+      return `${min}分钟前`;
+    }
+
+    function renderClients(clients) {
+      const list = Array.isArray(clients) ? clients : [];
+      const onlineCount = list.filter((c) => c.online).length;
+      el("clientCount").textContent = `${onlineCount} 台在线 / 共 ${list.length} 台`;
+      if (list.length === 0) {
+        el("clientList").innerHTML = `<div class="kv-label">暂无设备连接</div>`;
+        return;
+      }
+      el("clientList").innerHTML = list.map((c) => {
+        const ipLabel = c.isLocal ? `${c.ip}（本机）` : c.ip;
+        const stateText = c.online ? `在线 (${c.connections})` : `近期活跃 ${formatAgo(c.lastSeenAt)}`;
+        const stateAttr = c.online ? "running" : "stopped";
+        return `
+          <div class="url-row">
+            <div class="url-meta">
+              <span class="url-value">${ipLabel}</span>
+              <span class="url-label">${c.device}</span>
+            </div>
+            <span class="badge" data-state="${stateAttr}">
+              <span class="badge-dot"></span>
+              <span>${stateText}</span>
+            </span>
+          </div>
+        `;
+      }).join("");
+    }
+
     function renderStatus(status) {
       el("statusBadge").dataset.state = status.state;
       el("statusText").textContent = stateLabels[status.state] || status.state;
@@ -630,6 +673,8 @@
           </div>
         </div>
       `).join("");
+
+      renderClients(status.clients);
     }
 
     function appendLogNode(entry) {

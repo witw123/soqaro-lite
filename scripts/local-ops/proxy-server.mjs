@@ -13,21 +13,97 @@ function isBackendPath(urlPath) {
   );
 }
 
+function normalizeClientIp(rawIp) {
+  if (!rawIp) return "unknown";
+  if (rawIp === "::1") return "127.0.0.1";
+  if (rawIp.startsWith("::ffff:")) return rawIp.slice(7);
+  return rawIp;
+}
+
+function parseDeviceLabel(uaRaw) {
+  const ua = String(uaRaw || "");
+  if (!ua) return "未知设备";
+
+  let os = "其他设备";
+  if (/Android/i.test(ua)) os = "Android";
+  else if (/iPhone/i.test(ua)) os = "iPhone";
+  else if (/iPad/i.test(ua)) os = "iPad";
+  else if (/Windows/i.test(ua)) os = "Windows";
+  else if (/Macintosh|Mac OS X/i.test(ua)) os = "macOS";
+  else if (/Linux/i.test(ua)) os = "Linux";
+
+  let app = "";
+  if (/; wv\)/i.test(ua) || /Soqaro/i.test(ua)) app = "App";
+  else if (/Edg\//i.test(ua)) app = "Edge";
+  else if (/Chrome\//i.test(ua)) app = "Chrome";
+  else if (/Firefox\//i.test(ua)) app = "Firefox";
+  else if (/Safari\//i.test(ua)) app = "Safari";
+
+  return app ? `${os} ${app}` : os;
+}
+
 export function startReverseProxy({ listenPort, apiPort, webPort }) {
   const activeSockets = new Set();
-  const trackSocket = (socket) => {
+  const clients = new Map();
+  const clientRetentionMs = 5 * 60 * 1000;
+
+  const touchClient = (ip, userAgent, { isWs = false } = {}) => {
+    const now = Date.now();
+    let info = clients.get(ip);
+    if (!info) {
+      info = {
+        ip,
+        isLocal: ip === "127.0.0.1",
+        device: parseDeviceLabel(userAgent),
+        activeSockets: 0,
+        wsSockets: 0,
+        lastSeenAt: now
+      };
+      clients.set(ip, info);
+    } else {
+      info.lastSeenAt = now;
+      if (userAgent) {
+        const parsed = parseDeviceLabel(userAgent);
+        if (parsed !== "未知设备") {
+          info.device = parsed;
+        }
+      }
+    }
+    if (isWs) {
+      info.wsSockets += 1;
+    }
+    return info;
+  };
+
+  const trackSocket = (socket, ip, isWs = false) => {
     activeSockets.add(socket);
-    socket.once("close", () => activeSockets.delete(socket));
+    const info = ip ? touchClient(ip, "", { isWs }) : null;
+    if (info) {
+      info.activeSockets += 1;
+    }
+    socket.once("close", () => {
+      activeSockets.delete(socket);
+      if (info) {
+        info.activeSockets = Math.max(0, info.activeSockets - 1);
+        if (isWs) {
+          info.wsSockets = Math.max(0, info.wsSockets - 1);
+        }
+        info.lastSeenAt = Date.now();
+      }
+    });
   };
 
   const server = http.createServer((req, res) => {
     const reqUrl = req.url ?? "/";
+    const clientIp = normalizeClientIp(req.socket.remoteAddress);
+    touchClient(clientIp, req.headers["user-agent"]);
+
     const targetPort = isBackendPath(reqUrl) ? apiPort : webPort;
     const headers = {
       ...req.headers,
       "x-forwarded-host": req.headers.host ?? `localhost:${listenPort}`,
       "x-forwarded-proto": "http",
-      "x-forwarded-for": req.socket.remoteAddress ?? "127.0.0.1"
+      "x-forwarded-for": clientIp
     };
 
     const proxyReq = http.request(
@@ -61,10 +137,15 @@ export function startReverseProxy({ listenPort, apiPort, webPort }) {
     req.pipe(proxyReq);
   });
 
-  server.on("connection", trackSocket);
+  server.on("connection", (socket) => {
+    const clientIp = normalizeClientIp(socket.remoteAddress);
+    trackSocket(socket, clientIp, false);
+  });
 
   server.on("upgrade", (req, clientSocket, head) => {
-    trackSocket(clientSocket);
+    const clientIp = normalizeClientIp(req.socket.remoteAddress);
+    touchClient(clientIp, req.headers["user-agent"], { isWs: false });
+    trackSocket(clientSocket, clientIp, true);
     const reqUrl = req.url ?? "/";
     const targetPort = isBackendPath(reqUrl) ? apiPort : webPort;
 
@@ -74,7 +155,7 @@ export function startReverseProxy({ listenPort, apiPort, webPort }) {
         headerLines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
       }
       headerLines.push("X-Forwarded-Proto: http");
-      headerLines.push(`X-Forwarded-For: ${req.socket.remoteAddress ?? "127.0.0.1"}`);
+      headerLines.push(`X-Forwarded-For: ${clientIp}`);
       upstreamSocket.write(`${headerLines.join("\r\n")}\r\n\r\n`);
       if (head && head.length > 0) {
         upstreamSocket.write(head);
@@ -82,13 +163,38 @@ export function startReverseProxy({ listenPort, apiPort, webPort }) {
       upstreamSocket.pipe(clientSocket);
       clientSocket.pipe(upstreamSocket);
     });
-    trackSocket(upstreamSocket);
+    activeSockets.add(upstreamSocket);
+    upstreamSocket.once("close", () => activeSockets.delete(upstreamSocket));
 
     upstreamSocket.on("error", () => clientSocket.destroy());
     clientSocket.on("error", () => upstreamSocket.destroy());
   });
 
   server._activeSockets = activeSockets;
+  server.getConnectedClients = () => {
+    const now = Date.now();
+    const list = [];
+    for (const [ip, info] of clients.entries()) {
+      if (info.activeSockets === 0 && now - info.lastSeenAt > clientRetentionMs) {
+        clients.delete(ip);
+        continue;
+      }
+      list.push({
+        ip: info.ip,
+        isLocal: info.isLocal,
+        device: info.device,
+        online: info.activeSockets > 0,
+        connections: info.activeSockets,
+        wsConnections: info.wsSockets,
+        lastSeenAt: info.lastSeenAt
+      });
+    }
+    return list.sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1;
+      return b.lastSeenAt - a.lastSeenAt;
+    });
+  };
 
   return new Promise((resolve, reject) => {
     server.on("error", reject);
