@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ensureEasyTierBinaries } from "./fetch-easytier.mjs";
 import { patchNextStandaloneSymlinkFallback } from "./patch-next-standalone-symlink-fallback.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -94,8 +95,9 @@ async function main() {
   mkdirSync(appDir, { recursive: true });
   mkdirSync(runtimeDir, { recursive: true });
 
-  // Copy portable node.exe
+  // Copy portable node.exe and EasyTier binaries
   copyFileSync(process.execPath, path.join(runtimeDir, "node.exe"));
+  await ensureEasyTierBinaries("win-x64", path.join(runtimeDir, "easytier"));
 
   // Stage server prod dependencies (hoisted, symlink-free, without prisma CLI) + compiled dist
   const stageServerDir = path.join(appDir, "server");
@@ -210,7 +212,15 @@ async function main() {
     path.join(rootDir, "scripts", "start-local.mjs"),
     path.join(stageScriptsDir, "start-local.mjs")
   );
-  for (const file of ["env-store.mjs", "proxy-server.mjs", "service-manager.mjs", "ops-server.mjs", "ops-ui.html"]) {
+  for (const file of [
+    "env-store.mjs",
+    "mesh-code.mjs",
+    "mesh-manager.mjs",
+    "proxy-server.mjs",
+    "service-manager.mjs",
+    "ops-server.mjs",
+    "ops-ui.html"
+  ]) {
     copyFileSync(
       path.join(rootDir, "scripts", "local-ops", file),
       path.join(stageOpsDir, file)

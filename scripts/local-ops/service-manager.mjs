@@ -3,12 +3,16 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import {
   ensureEnvFile,
+  ensureMeshCredentials,
   ensurePortableSqliteDb,
   getLanIpv4Addresses,
   getSqliteDbInfo,
   loadEnvFile,
-  resolveRuntimePaths
+  resolveRuntimePaths,
+  updateEnvValues
 } from "./env-store.mjs";
+import { DEFAULT_MESH_RELAY_URL, generateDefaultMeshCredentials } from "./mesh-code.mjs";
+import { EasyTierMeshManager } from "./mesh-manager.mjs";
 import { closeHttpServer, startReverseProxy } from "./proxy-server.mjs";
 
 const isWindows = process.platform === "win32";
@@ -89,6 +93,13 @@ export class LocalServiceManager {
     this.nextLogId = 1;
     this.logListeners = new Set();
     this.statusListeners = new Set();
+
+    this.meshManager = new EasyTierMeshManager({
+      rootDir: this.rootDir,
+      isPortable: this.isPortable,
+      emitLog: (source, level, text) => this.emitLog(source, level, text),
+      onStatusChange: () => this.broadcastStatus()
+    });
   }
 
   emitLog(source, level, text) {
@@ -120,13 +131,17 @@ export class LocalServiceManager {
     }
   }
 
-  setState(nextState, errorMessage = null) {
-    this.state = nextState;
-    this.lastError = errorMessage;
+  broadcastStatus() {
     const snapshot = this.getStatus();
     for (const listener of this.statusListeners) {
       listener(snapshot);
     }
+  }
+
+  setState(nextState, errorMessage = null) {
+    this.state = nextState;
+    this.lastError = errorMessage;
+    this.broadcastStatus();
   }
 
   subscribeLogs(listener) {
@@ -172,6 +187,7 @@ export class LocalServiceManager {
       },
       db,
       clients: this.proxyServer?.getConnectedClients?.() ?? [],
+      mesh: this.meshManager.getStatus(),
       memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024)
     };
   }
@@ -328,6 +344,16 @@ export class LocalServiceManager {
       this.startedAt = Date.now();
       this.setState("running");
       this.emitLog("ops", "info", `服务已就绪: http://localhost:${this.listenPort}`);
+
+      const meshCfg = ensureMeshCredentials(this.rootDir);
+      if (meshCfg.enabled) {
+        void this.meshManager.start({
+          networkName: meshCfg.networkName,
+          networkSecret: meshCfg.networkSecret,
+          hostPort: this.listenPort,
+          relayUrl: meshCfg.relayUrl
+        });
+      }
       return this.getStatus();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -347,8 +373,56 @@ export class LocalServiceManager {
     });
   }
 
+  async startMesh({ relayUrl } = {}) {
+    const meshCfg = ensureMeshCredentials(this.rootDir);
+    const nextRelay =
+      typeof relayUrl === "string" && relayUrl.trim()
+        ? relayUrl.trim()
+        : meshCfg.relayUrl || DEFAULT_MESH_RELAY_URL;
+    updateEnvValues(this.rootDir, {
+      MESH_ENABLED: "true",
+      MESH_RELAY_URL: nextRelay
+    });
+    await this.meshManager.start({
+      networkName: meshCfg.networkName,
+      networkSecret: meshCfg.networkSecret,
+      hostPort: this.listenPort,
+      relayUrl: nextRelay
+    });
+    return this.getStatus();
+  }
+
+  async stopMesh() {
+    updateEnvValues(this.rootDir, { MESH_ENABLED: "false" });
+    await this.meshManager.stop();
+    this.emitLog("mesh", "info", "已关闭虚拟局域网联机。");
+    return this.getStatus();
+  }
+
+  async resetMeshInviteCode() {
+    const generated = generateDefaultMeshCredentials();
+    const prev = ensureMeshCredentials(this.rootDir);
+    updateEnvValues(this.rootDir, {
+      MESH_NETWORK_NAME: generated.networkName,
+      MESH_NETWORK_SECRET: generated.networkSecret
+    });
+    this.emitLog("mesh", "info", "已重置虚拟局域网联机码。");
+    if (this.meshManager.state === "running" || this.meshManager.state === "starting") {
+      await this.meshManager.start({
+        networkName: generated.networkName,
+        networkSecret: generated.networkSecret,
+        hostPort: this.listenPort,
+        relayUrl: prev.relayUrl
+      });
+    } else {
+      this.broadcastStatus();
+    }
+    return this.getStatus();
+  }
+
   async cleanupChildren() {
     this.stopping = true;
+    await this.meshManager.stop();
     await closeHttpServer(this.proxyServer);
     this.proxyServer = null;
     await Promise.all([killProcessTree(this.serverProc), killProcessTree(this.webProc)]);

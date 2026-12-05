@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DEFAULT_MESH_RELAY_URL, generateDefaultMeshCredentials } from "./mesh-code.mjs";
 
 export const EDITABLE_PROVIDERS = [
   { key: "NETEASE", label: "网易云音乐" },
@@ -103,7 +104,38 @@ export function readEditableConfig(rootDir) {
     localPort: Number(env.LOCAL_PORT || env.WEB_PORT || 3000),
     cookieSecure: env.COOKIE_SECURE === "true",
     adminPanelEnabled: env.ADMIN_PANEL_ENABLED !== "false",
+    meshEnabled: env.MESH_ENABLED === "true",
+    meshRelayUrl: env.MESH_RELAY_URL || DEFAULT_MESH_RELAY_URL,
     providers
+  };
+}
+
+export function ensureMeshCredentials(rootDir) {
+  ensureEnvFile(rootDir);
+  const env = loadEnvFile(rootDir);
+  let networkName = env.MESH_NETWORK_NAME?.trim() || "";
+  let networkSecret = env.MESH_NETWORK_SECRET?.trim() || "";
+  const relayUrl = env.MESH_RELAY_URL?.trim() || DEFAULT_MESH_RELAY_URL;
+  const updates = {};
+
+  if (!networkName || !networkSecret) {
+    const generated = generateDefaultMeshCredentials();
+    networkName = networkName || generated.networkName;
+    networkSecret = networkSecret || generated.networkSecret;
+    updates.MESH_NETWORK_NAME = networkName;
+    updates.MESH_NETWORK_SECRET = networkSecret;
+  }
+  if (!env.MESH_RELAY_URL) {
+    updates.MESH_RELAY_URL = relayUrl;
+  }
+  if (Object.keys(updates).length > 0) {
+    updateEnvValues(rootDir, updates);
+  }
+  return {
+    enabled: env.MESH_ENABLED === "true",
+    networkName,
+    networkSecret,
+    relayUrl
   };
 }
 
@@ -125,6 +157,14 @@ export function writeEditableConfig(rootDir, payload) {
 
   if (typeof payload.adminPanelEnabled === "boolean") {
     updates.ADMIN_PANEL_ENABLED = payload.adminPanelEnabled ? "true" : "false";
+  }
+
+  if (typeof payload.meshEnabled === "boolean") {
+    updates.MESH_ENABLED = payload.meshEnabled ? "true" : "false";
+  }
+
+  if (typeof payload.meshRelayUrl === "string") {
+    updates.MESH_RELAY_URL = payload.meshRelayUrl.trim() || DEFAULT_MESH_RELAY_URL;
   }
 
   let needsWebRebuild = false;

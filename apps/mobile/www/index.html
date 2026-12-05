@@ -69,10 +69,39 @@
     }
 
     h1 {
-      margin: 0 0 16px;
+      margin: 0 0 14px;
       font-size: 18px;
       font-weight: 600;
       letter-spacing: -0.01em;
+    }
+
+    .mode-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 3px;
+      margin-bottom: 16px;
+      border-radius: 7px;
+      background: var(--slate-1);
+      border: 0.5px solid var(--slate-6);
+    }
+
+    .mode-tab {
+      height: 32px;
+      border: 0.5px solid transparent;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--slate-11);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 200ms ease-out, color 200ms ease-out;
+    }
+
+    .mode-tab[data-active="true"] {
+      background: var(--slate-3);
+      border-color: var(--slate-6);
+      color: var(--slate-12);
     }
 
     label {
@@ -93,6 +122,11 @@
       font-size: 14px;
       outline: none;
       transition: border-color 180ms ease-out;
+    }
+
+    input.mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
     }
 
     input:focus {
@@ -192,7 +226,27 @@
 <body>
   <main class="card">
     <h1>连接 Soqaro Lite</h1>
-    <form id="connectForm">
+
+    <div class="mode-tabs" role="tablist">
+      <button id="tabMesh" class="mode-tab" type="button" data-mode="mesh" data-active="true">联机码连接</button>
+      <button id="tabLan" class="mode-tab" type="button" data-mode="lan" data-active="false">局域网地址</button>
+    </div>
+
+    <form id="meshForm">
+      <label for="meshInput">房主联机码</label>
+      <input
+        id="meshInput"
+        class="mono"
+        type="text"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+        placeholder="soqaro-mesh://v1/..."
+      />
+      <button id="meshConnectBtn" class="btn" type="submit">连接房间</button>
+    </form>
+
+    <form id="lanForm" style="display: none;">
       <label for="serverInput">房主服务器地址</label>
       <input
         id="serverInput"
@@ -203,9 +257,11 @@
         spellcheck="false"
         placeholder="192.168.1.10:3000"
       />
-      <button id="connectBtn" class="btn" type="submit">连接</button>
+      <button id="lanConnectBtn" class="btn" type="submit">连接</button>
     </form>
+
     <div id="statusBox" class="status"></div>
+
     <section id="historySection" class="history" style="display:none">
       <div class="history-title">最近连接</div>
       <div id="historyList" class="history-list"></div>
@@ -213,18 +269,44 @@
   </main>
 
   <script>
-    const LAST_KEY = "soqaro_lite_last_server";
+    const LAST_MODE_KEY = "soqaro_lite_last_mode";
+    const LAST_LAN_KEY = "soqaro_lite_last_server";
+    const LAST_MESH_KEY = "soqaro_lite_last_mesh_code";
     const HISTORY_KEY = "soqaro_lite_server_history";
+    const MESH_PREFIX = "soqaro-mesh://v1/";
 
-    const input = document.getElementById("serverInput");
-    const btn = document.getElementById("connectBtn");
+    const tabMesh = document.getElementById("tabMesh");
+    const tabLan = document.getElementById("tabLan");
+    const meshForm = document.getElementById("meshForm");
+    const lanForm = document.getElementById("lanForm");
+    const meshInput = document.getElementById("meshInput");
+    const serverInput = document.getElementById("serverInput");
+    const meshConnectBtn = document.getElementById("meshConnectBtn");
+    const lanConnectBtn = document.getElementById("lanConnectBtn");
     const statusBox = document.getElementById("statusBox");
     const historySection = document.getElementById("historySection");
     const historyList = document.getElementById("historyList");
 
+    let activeMode = "mesh";
+
+    function getEasyTierPlugin() {
+      return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.EasyTier
+        ? window.Capacitor.Plugins.EasyTier
+        : null;
+    }
+
     function setStatus(text, isError) {
       statusBox.textContent = text || "";
       statusBox.dataset.error = isError ? "true" : "false";
+    }
+
+    function switchMode(mode) {
+      activeMode = mode === "lan" ? "lan" : "mesh";
+      tabMesh.dataset.active = String(activeMode === "mesh");
+      tabLan.dataset.active = String(activeMode === "lan");
+      meshForm.style.display = activeMode === "mesh" ? "block" : "none";
+      lanForm.style.display = activeMode === "lan" ? "block" : "none";
+      setStatus("", false);
     }
 
     function normalizeOrigin(raw) {
@@ -248,18 +330,26 @@
       }
     }
 
-    function saveHistory(origin) {
-      localStorage.setItem(LAST_KEY, origin);
-      const next = [origin, ...readHistory().filter((x) => x !== origin)].slice(0, 5);
+    function saveHistory(entry, mode) {
+      localStorage.setItem(LAST_MODE_KEY, mode);
+      if (mode === "mesh") {
+        localStorage.setItem(LAST_MESH_KEY, entry);
+      } else {
+        localStorage.setItem(LAST_LAN_KEY, entry);
+      }
+      const next = [entry, ...readHistory().filter((x) => x !== entry)].slice(0, 6);
       localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
       renderHistory();
     }
 
-    function removeHistory(origin) {
-      const next = readHistory().filter((x) => x !== origin);
+    function removeHistory(entry) {
+      const next = readHistory().filter((x) => x !== entry);
       localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-      if (localStorage.getItem(LAST_KEY) === origin) {
-        localStorage.removeItem(LAST_KEY);
+      if (localStorage.getItem(LAST_LAN_KEY) === entry) {
+        localStorage.removeItem(LAST_LAN_KEY);
+      }
+      if (localStorage.getItem(LAST_MESH_KEY) === entry) {
+        localStorage.removeItem(LAST_MESH_KEY);
       }
       renderHistory();
     }
@@ -272,24 +362,32 @@
       }
       historySection.style.display = "block";
       historyList.innerHTML = "";
-      for (const origin of items) {
+      for (const entry of items) {
         const row = document.createElement("div");
         row.className = "history-row";
 
         const openBtn = document.createElement("button");
         openBtn.type = "button";
         openBtn.className = "history-url";
-        openBtn.textContent = origin;
+        const isMesh = entry.startsWith(MESH_PREFIX);
+        openBtn.textContent = isMesh ? "联机码 " + entry.slice(MESH_PREFIX.length, MESH_PREFIX.length + 18) + "..." : entry;
         openBtn.addEventListener("click", () => {
-          input.value = origin;
-          void connectTo(origin, false);
+          if (isMesh) {
+            switchMode("mesh");
+            meshInput.value = entry;
+            void connectMesh(entry, false);
+          } else {
+            switchMode("lan");
+            serverInput.value = entry;
+            void connectLan(entry, false);
+          }
         });
 
         const delBtn = document.createElement("button");
         delBtn.type = "button";
         delBtn.className = "del-btn";
         delBtn.textContent = "移除";
-        delBtn.addEventListener("click", () => removeHistory(origin));
+        delBtn.addEventListener("click", () => removeHistory(entry));
 
         row.appendChild(openBtn);
         row.appendChild(delBtn);
@@ -315,41 +413,93 @@
       }
     }
 
-    async function connectTo(rawInput, isAuto) {
-      const origin = normalizeOrigin(rawInput);
+    async function connectMesh(rawCode, isAuto) {
+      const code = String(rawCode || "").trim();
+      if (!code.startsWith(MESH_PREFIX)) {
+        setStatus("请输入有效的联机码（以 soqaro-mesh://v1/ 开头）", true);
+        return;
+      }
+      const plugin = getEasyTierPlugin();
+      if (!plugin) {
+        setStatus("当前环境不支持原生虚拟局域网插件", true);
+        return;
+      }
+
+      meshConnectBtn.disabled = true;
+      setStatus("正在建立虚拟局域网连接...", false);
+      try {
+        const res = await plugin.connect({ code });
+        const localOrigin = (res && res.localOrigin) || "http://127.0.0.1:13000";
+        saveHistory(code, "mesh");
+        window.location.href = localOrigin + "/app";
+      } catch (err) {
+        meshConnectBtn.disabled = false;
+        const msg = err && err.message ? err.message : "连接失败";
+        setStatus(isAuto ? "上次联机码暂不可达，请确认房主已开启联机" : msg, true);
+      }
+    }
+
+    async function connectLan(rawInput, isAuto) {
+      const trimmed = String(rawInput || "").trim();
+      if (trimmed.startsWith(MESH_PREFIX)) {
+        switchMode("mesh");
+        meshInput.value = trimmed;
+        await connectMesh(trimmed, isAuto);
+        return;
+      }
+      const origin = normalizeOrigin(trimmed);
       if (!origin) {
         setStatus("请输入有效的服务器地址，例如 192.168.1.10:3000", true);
         return;
       }
-      btn.disabled = true;
+      lanConnectBtn.disabled = true;
       setStatus("正在连接 " + origin + "...", false);
 
       const ok = await probeServer(origin, isAuto ? 2500 : 4500);
       if (!ok) {
-        btn.disabled = false;
+        lanConnectBtn.disabled = false;
         setStatus(
           isAuto
             ? "上次连接的服务器暂不可达，请确认房主已启动或更换地址"
-            : "无法连接该地址，请确认房主已启动且在同一局域网或虚拟局域网内",
+            : "无法连接该地址，请确认房主已启动且在同一局域网内",
           true
         );
         return;
       }
 
-      saveHistory(origin);
+      saveHistory(origin, "lan");
       window.location.href = origin + "/app";
     }
 
-    document.getElementById("connectForm").addEventListener("submit", (e) => {
+    tabMesh.addEventListener("click", () => switchMode("mesh"));
+    tabLan.addEventListener("click", () => switchMode("lan"));
+
+    meshForm.addEventListener("submit", (e) => {
       e.preventDefault();
-      void connectTo(input.value, false);
+      void connectMesh(meshInput.value, false);
+    });
+
+    lanForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      void connectLan(serverInput.value, false);
     });
 
     renderHistory();
-    const last = localStorage.getItem(LAST_KEY) || "";
-    if (last) {
-      input.value = last;
-      void connectTo(last, true);
+
+    const lastMode = localStorage.getItem(LAST_MODE_KEY) || "mesh";
+    const lastMesh = localStorage.getItem(LAST_MESH_KEY) || "";
+    const lastLan = localStorage.getItem(LAST_LAN_KEY) || "";
+    if (lastMesh) meshInput.value = lastMesh;
+    if (lastLan) serverInput.value = lastLan;
+
+    if (lastMode === "lan" && lastLan) {
+      switchMode("lan");
+      void connectLan(lastLan, true);
+    } else if (lastMesh && getEasyTierPlugin()) {
+      switchMode("mesh");
+      void connectMesh(lastMesh, true);
+    } else {
+      switchMode(getEasyTierPlugin() ? "mesh" : "lan");
     }
   </script>
 </body>

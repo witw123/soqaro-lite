@@ -110,6 +110,25 @@ export function startOpsServer({ manager, rootDir, opsPort = 3099 }) {
         return;
       }
 
+      if (req.method === "POST" && pathname === "/api/mesh/start") {
+        const body = await readJsonBody(req);
+        const status = await manager.startMesh({ relayUrl: body.relayUrl });
+        sendJson(res, 200, { ok: true, status });
+        return;
+      }
+
+      if (req.method === "POST" && pathname === "/api/mesh/stop") {
+        const status = await manager.stopMesh();
+        sendJson(res, 200, { ok: true, status });
+        return;
+      }
+
+      if (req.method === "POST" && pathname === "/api/mesh/reset") {
+        const status = await manager.resetMeshInviteCode();
+        sendJson(res, 200, { ok: true, status });
+        return;
+      }
+
       if (req.method === "POST" && pathname === "/api/logs/clear") {
         manager.clearLogs();
         sendJson(res, 200, { ok: true });

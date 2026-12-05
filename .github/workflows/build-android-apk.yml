@@ -44,6 +44,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
 
+      - name: Fetch EasyTier ARM64 core binary
+        run: node scripts/fetch-easytier.mjs --platform android-arm64
+
       - name: Sync Capacitor Android project
         run: pnpm --filter @soqaro/mobile exec cap sync android
 

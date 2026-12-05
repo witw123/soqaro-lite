@@ -29,4 +29,7 @@ apps/web/test-results/
 apps/mobile/android/keystore.properties
 apps/mobile/android/*.jks
 apps/mobile/android/*.keystore
+apps/mobile/android/app/src/main/jniLibs/
 apps/desktop/src-tauri/updater.key
+.cache/
+scripts/local-ops/bin/

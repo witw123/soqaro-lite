@@ -322,8 +322,8 @@
       color: var(--slate-12);
     }
 
-    input[type="number"] {
-      width: 110px;
+    input[type="number"],
+    input[type="text"] {
       height: 28px;
       padding: 0 8px;
       border-radius: 6px;
@@ -331,7 +331,35 @@
       background: var(--slate-1);
       color: var(--slate-12);
       font-size: 13px;
+    }
+
+    input[type="number"] {
+      width: 110px;
       font-variant-numeric: tabular-nums;
+    }
+
+    input[type="text"] {
+      width: 100%;
+      min-width: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+    }
+
+    .mesh-error {
+      display: none;
+      margin-top: 8px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 0.5px solid var(--red-9);
+      background: var(--red-3);
+      color: var(--red-11);
+      font-size: 12px;
+    }
+
+    .mesh-section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
 
     .provider-grid {
@@ -473,6 +501,44 @@
 
         <div class="panel">
           <div class="panel-head">
+            <h2 class="panel-title">虚拟局域网联机</h2>
+            <span id="meshBadge" class="badge" data-state="stopped">
+              <span class="badge-dot"></span>
+              <span id="meshStateText">未开启</span>
+            </span>
+          </div>
+          <div class="mesh-section">
+            <div class="form-row" style="margin-bottom: 0;">
+              <label for="inputMeshRelay" style="flex-shrink: 0;">中继节点</label>
+              <input id="inputMeshRelay" type="text" placeholder="tcp://public.easytier.cn:11010" />
+            </div>
+            <div class="actions">
+              <button id="btnMeshToggle" class="primary" type="button">开启联机</button>
+              <button id="btnMeshReset" type="button">重置联机码</button>
+            </div>
+            <div id="meshCodeRow" class="url-row" style="display: none;">
+              <div class="url-meta">
+                <span class="url-label">联机码</span>
+                <span id="meshCodeText" class="url-value"></span>
+              </div>
+              <div class="row-actions">
+                <button id="btnCopyMeshCode" class="ghost" type="button">复制</button>
+              </div>
+            </div>
+            <div id="meshError" class="mesh-error"></div>
+            <div id="meshPeerWrap" style="display: none;">
+              <div class="divider" style="margin: 6px 0 8px;"></div>
+              <div class="panel-head" style="margin-bottom: 6px;">
+                <span class="kv-label">组网成员</span>
+                <span id="meshPeerCount" class="kv-label">0 台</span>
+              </div>
+              <div id="meshPeerList" class="url-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
             <h2 class="panel-title">已连接设备</h2>
             <span id="clientCount" class="kv-label">0 台</span>
           </div>
@@ -535,6 +601,7 @@
             <div id="logTabs" class="tabs">
               <button class="tab" type="button" data-filter="all" data-active="true">全部</button>
               <button class="tab" type="button" data-filter="ops">ops</button>
+              <button class="tab" type="button" data-filter="mesh">mesh</button>
               <button class="tab" type="button" data-filter="server">server</button>
               <button class="tab" type="button" data-filter="web">web</button>
               <button class="tab" type="button" data-filter="build">build</button>
@@ -566,6 +633,9 @@
     let autoScroll = true;
     let providersMeta = [];
     let toastTimer = null;
+    let currentMeshState = "stopped";
+    let currentMeshCode = "";
+    let relayInputDirty = false;
 
     const el = (id) => document.getElementById(id);
 
@@ -675,6 +745,83 @@
       `).join("");
 
       renderClients(status.clients);
+      renderMesh(status.mesh);
+    }
+
+    const meshStateLabels = {
+      stopped: "未开启",
+      starting: "组网中",
+      running: "已开启",
+      error: "异常"
+    };
+
+    function renderMesh(mesh) {
+      if (!mesh) return;
+      currentMeshState = mesh.state || "stopped";
+      currentMeshCode = mesh.inviteCode || "";
+
+      el("meshBadge").dataset.state = currentMeshState;
+      el("meshStateText").textContent = meshStateLabels[currentMeshState] || currentMeshState;
+
+      const relayInput = el("inputMeshRelay");
+      if (!relayInputDirty && mesh.relayUrl) {
+        relayInput.value = mesh.relayUrl;
+      }
+
+      const isActive = currentMeshState === "running" || currentMeshState === "starting";
+      const toggleBtn = el("btnMeshToggle");
+      toggleBtn.disabled = !mesh.available || currentMeshState === "starting";
+      toggleBtn.textContent = isActive ? "关闭联机" : "开启联机";
+      toggleBtn.className = isActive ? "danger" : "primary";
+
+      el("btnMeshReset").disabled = !mesh.available || currentMeshState === "starting";
+
+      const codeRow = el("meshCodeRow");
+      if (isActive && currentMeshCode) {
+        codeRow.style.display = "flex";
+        el("meshCodeText").textContent = currentMeshCode;
+      } else {
+        codeRow.style.display = "none";
+      }
+
+      const meshErr = el("meshError");
+      if (!mesh.available) {
+        meshErr.style.display = "block";
+        meshErr.textContent = "未检测到内置 EasyTier 组件";
+      } else if (mesh.lastError) {
+        meshErr.style.display = "block";
+        meshErr.textContent = mesh.lastError;
+      } else {
+        meshErr.style.display = "none";
+      }
+
+      const peerWrap = el("meshPeerWrap");
+      const peers = Array.isArray(mesh.peers) ? mesh.peers : [];
+      if (currentMeshState === "running") {
+        peerWrap.style.display = "block";
+        el("meshPeerCount").textContent = `${peers.length} 台`;
+        if (peers.length === 0) {
+          el("meshPeerList").innerHTML = `<div class="kv-label">等待成员通过联机码加入</div>`;
+        } else {
+          el("meshPeerList").innerHTML = peers.map((p) => {
+            const latencyText = p.latencyMs !== null && p.latencyMs !== undefined ? ` ${p.latencyMs}ms` : "";
+            return `
+              <div class="url-row">
+                <div class="url-meta">
+                  <span class="url-value">${p.hostname}</span>
+                  <span class="url-label">${p.ipv4}</span>
+                </div>
+                <span class="badge" data-state="running">
+                  <span class="badge-dot"></span>
+                  <span>${p.mode}${latencyText}</span>
+                </span>
+              </div>
+            `;
+          }).join("");
+        }
+      } else {
+        peerWrap.style.display = "none";
+      }
     }
 
     function appendLogNode(entry) {
@@ -709,6 +856,9 @@
       providersMeta = data.providersMeta || [];
       el("inputPort").value = data.config.localPort;
       el("inputCookieSecure").checked = Boolean(data.config.cookieSecure);
+      if (data.config.meshRelayUrl && !relayInputDirty) {
+        el("inputMeshRelay").value = data.config.meshRelayUrl;
+      }
       el("providerGrid").innerHTML = providersMeta.map((p) => `
         <label class="check-item">
           <input type="checkbox" data-provider="${p.key}" ${data.config.providers[p.key] ? "checked" : ""} />
@@ -763,6 +913,50 @@
     el("btnStop").addEventListener("click", () => sendControl("stop", "停止"));
     el("btnRestart").addEventListener("click", () => sendControl("restart", "重启"));
     el("btnRebuild").addEventListener("click", () => sendControl("rebuild", "重新构建"));
+
+    el("inputMeshRelay").addEventListener("input", () => {
+      relayInputDirty = true;
+    });
+
+    el("btnMeshToggle").addEventListener("click", async () => {
+      const isActive = currentMeshState === "running" || currentMeshState === "starting";
+      const endpoint = isActive ? "/api/mesh/stop" : "/api/mesh/start";
+      const payload = isActive ? {} : { relayUrl: el("inputMeshRelay").value.trim() };
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "操作失败");
+        return;
+      }
+      relayInputDirty = false;
+      if (data.status) renderStatus(data.status);
+      showToast(isActive ? "已关闭虚拟局域网联机" : "已开启虚拟局域网联机");
+    });
+
+    el("btnMeshReset").addEventListener("click", async () => {
+      const res = await fetch("/api/mesh/reset", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.error || "重置失败");
+        return;
+      }
+      if (data.status) renderStatus(data.status);
+      showToast("联机码已重置");
+    });
+
+    el("btnCopyMeshCode").addEventListener("click", async () => {
+      if (!currentMeshCode) return;
+      try {
+        await navigator.clipboard.writeText(currentMeshCode);
+        showToast("已复制联机码");
+      } catch {
+        showToast("复制失败，请手动复制");
+      }
+    });
 
     el("configForm").addEventListener("submit", (e) => {
       e.preventDefault();
