@@ -8,7 +8,6 @@
     "dev:local": "node scripts/start-local.mjs --dev",
     "build:local": "pnpm --filter @soqaro/shared build && pnpm --filter @soqaro/server build && pnpm --filter @soqaro/web build",
     "build:exe": "node scripts/build-exe.mjs",
-    "build:join-exe": "node scripts/build-join-exe.mjs",
     "dev": "turbo run dev --parallel",
     "build": "turbo run build",
     "lint": "turbo run lint",

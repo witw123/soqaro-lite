@@ -252,6 +252,7 @@ async function main() {
       ...iconArgs,
       "/r:System.Windows.Forms.dll",
       "/r:System.Drawing.dll",
+      "/r:System.Web.Extensions.dll",
       `/out:${trayExePath}`,
       path.join(rootDir, "scripts", "local-ops", "tray-launcher.cs")
     ],
