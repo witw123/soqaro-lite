@@ -44,7 +44,6 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SystemMediaControlsPlugin.class);
         registerPlugin(LocalStoragePlugin.class);
         registerPlugin(AppUpdaterPlugin.class);
-        registerPlugin(EasyTierPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Edge-to-edge support for modern Android (API 30-35+)
