@@ -226,7 +226,7 @@ export class PersonalizationService {
       if (recentTracks.length >= 15) break;
     }
 
-    const sourceDistribution = (["netease", "qqmusic", "bilibili", "alist", "local_upload"] as const).map((source) => ({
+    const sourceDistribution = (["netease", "qqmusic", "bilibili", "alist"] as const).map((source) => ({
       source,
       listenedMs: Number(playbackEvents.filter((event) => event.provider === source).reduce((total, event) => total + event.listenedMs, BigInt(0)))
     })).filter((item) => item.listenedMs > 0);
@@ -289,7 +289,7 @@ export class PersonalizationService {
     const excludedIdentities = new Set(listenedTracks.flatMap((item) => item.title && item.artist ? [trackIdentity({ title: item.title, artist: item.artist })] : []));
     const excludedArtists = new Set(exclusions.filter((item) => item.targetKind === "artist").map((item) => item.targetKey));
     const recentlyRecommendedKeys = this.redis.isAvailable()
-      ? new Set(await this.redis.getSetMembers(`personalization:recommended:${userId}`).catch(() => []))
+      ? new Set(await this.redis.client.smembers(`personalization:recommended:${userId}`).catch(() => []))
       : new Set<string>();
     const ranked = rankRecommendationCandidates({
       candidates: recalled.candidates,
@@ -354,7 +354,7 @@ export class PersonalizationService {
       liveRooms = publicRooms.slice(0, 6).map((snapshot) => {
         const hostMember = snapshot.room.members.find((member) => member.id === snapshot.room.hostId);
         const onlineCount = snapshot.room.members.filter(
-          (member) => member.presenceState === "online" && !!member.peerId
+          (member) => member.presenceState === "online"
         ).length;
         const currentTrack = snapshot.room.playback.currentTrackId
           ? snapshot.tracks.find((track) => track.id === snapshot.room.playback.currentTrackId) ?? null
@@ -659,11 +659,8 @@ export class PersonalizationService {
     if (tracks.length === 0 || !this.redis.isAvailable()) return;
     const key = `personalization:recommended:${userId}`;
     try {
-      await this.redis.addManyToSet(
-        key,
-        tracks.map((candidate) => trackKey(candidate)),
-        recommendedRememberSeconds
-      );
+      await this.redis.client.sadd(key, ...tracks.map((candidate) => trackKey(candidate)));
+      await this.redis.client.expire(key, recommendedRememberSeconds);
     } catch {
       // Forgetting a repetition penalty is harmless; never block the response.
     }
@@ -682,7 +679,8 @@ export class PersonalizationService {
       return;
     }
     try {
-      await this.redis.incrementWithTtlMs(key, recallEpochSeconds * 1000);
+      await this.redis.client.incr(key);
+      await this.redis.client.expire(key, recallEpochSeconds);
     } catch {
       this.recallEpochFallback.set(userId, (this.recallEpochFallback.get(userId) ?? 0) + 1);
     }
@@ -693,7 +691,7 @@ export class PersonalizationService {
       return this.recallEpochFallback.get(userId) ?? 0;
     }
     try {
-      const value = await this.redis.getString(`personalization:recall-epoch:${userId}`);
+      const value = await this.redis.client.get(`personalization:recall-epoch:${userId}`);
       const parsed = value ? Number(value) : 0;
       return Number.isFinite(parsed) ? parsed : this.recallEpochFallback.get(userId) ?? 0;
     } catch {

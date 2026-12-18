@@ -1,8 +1,6 @@
-import { Body, BadRequestException, Controller, Delete, Get, Headers, Ip, Logger, NotFoundException, Optional, Query, Patch, Param, Post, Put, Req, Res, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
-import type { Request, Response } from "express";
+import { Body, Controller, Delete, Get, Headers, Ip, Logger, NotFoundException, Optional, Query, Patch, Param, Post, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import {
   batchDeleteTracksRequestSchema,
-  computeAssetId,
   createRoomRequestSchema,
   createRoomSongRequestSchema,
   joinRoomRequestSchema,
@@ -10,15 +8,12 @@ import {
   insertRadioAutopilotNextTrackRequestSchema,
   registerTrackRequestSchema,
   registerTracksRequestSchema,
-  prepareTrackAssetRequestSchema,
   reorderTracksRequestSchema,
-  reportTrackAssetUnavailableRequestSchema,
   updateRoomMemberPermissionsRequestSchema,
   updateRadioAutopilotRequestSchema,
   updateRoomRequestSchema,
   type BatchDeleteTracksRequest,
   type Playlist,
-  type PrepareTrackAssetRequest,
   type RegisterTrackRequest,
   type RegisterTracksRequest,
   type RoomJoinResponse,
@@ -33,8 +28,19 @@ import { RoomRealtimePublisher } from "./services/room-realtime.publisher";
 import { RoomChatService } from "./services/room-chat.service";
 import { RoomMediaCacheService, type ResolvedUpstreamTrack } from "./services/room-media-cache.service";
 import { BilibiliService } from "../providers/bilibili/bilibili.service";
+import type { BilibiliRequestedQuality } from "../providers/bilibili/bilibili-api.client";
 import { NeteaseService } from "../providers/netease/netease.service";
+import { neteaseQualitySchema, type NeteaseQuality } from "../providers/netease/netease.schemas";
 import { QqMusicService } from "../providers/qqmusic/qqmusic.service";
+import { qqMusicQualitySchema, type QqMusicQuality } from "../providers/qqmusic/qqmusic.schemas";
+
+const VALID_BILIBILI_QUALITIES = new Set<BilibiliRequestedQuality>([
+  "standard",
+  "high",
+  "exhigh",
+  "lossless",
+  "hires"
+]);
 
 @Controller("v1/rooms")
 export class RoomController {
@@ -367,7 +373,6 @@ export class RoomController {
       { name: "user", value: userId }
     ], { limit: 1200, windowMs: 10 * 60 * 1000 });
     const payload = parseRequestBody(registerTrackRequestSchema, body);
-    await this.validateTrackAssets(payload);
     const track = await this.roomService.registerTrack(roomId, userId, {
       ...payload,
       ownerSessionId: payload.ownerSessionId ?? userId,
@@ -489,7 +494,6 @@ export class RoomController {
       { name: "user", value: userId }
     ], { limit: 1200, windowMs: 10 * 60 * 1000 });
     const payload = parseRequestBody(registerTracksRequestSchema, body);
-    await Promise.all(payload.tracks.map((track) => this.validateTrackAssets(track)));
     const tracks = await this.roomService.registerTracks(roomId, userId, payload.tracks.map((track) => ({
       ...track,
       ownerSessionId: track.ownerSessionId ?? userId,
@@ -499,96 +503,6 @@ export class RoomController {
     return tracks;
   }
 
-  @Post(":roomId/tracks/:trackId/asset")
-  async prepareTrackAsset(
-    @Param("roomId") roomId: string,
-    @Param("trackId") trackId: string,
-    @Body() body: unknown,
-    @Headers("x-session-token") sessionToken: string | undefined,
-    @Ip() ipAddress?: string
-  ) {
-    const userId = await this.getCurrentUserId(sessionToken);
-    await this.abuseProtection?.enforce("room:track-write", [
-      { name: "ip", value: ipAddress },
-      { name: "user", value: userId }
-    ], { limit: 1200, windowMs: 10 * 60 * 1000 });
-    const payload = parseRequestBody(prepareTrackAssetRequestSchema, body);
-    if (payload.trackId !== trackId) {
-      throw new BadRequestException("Track ID in path does not match request body.");
-    }
-    await this.validateTrackAssets(payload);
-    const result = await this.roomService.prepareTrackAsset(roomId, userId, payload);
-    await this.roomRealtimePublisher.emitLibrarySnapshot(roomId);
-    if (result.playbackChanged && result.playback) {
-      this.roomRealtimePublisher.emitPlaybackPatch(roomId, result.playback, result.roomRevision);
-    }
-    this.roomRealtimePublisher.emitTrackAssetReady(roomId, {
-      trackId: result.track.id,
-      fileHash: result.track.fileHash,
-      assetId: result.track.playbackAsset!.assetId,
-      roomRevision: result.roomRevision
-    });
-    return result.track;
-  }
-
-  @Post(":roomId/tracks/:trackId/asset/unavailable")
-  async reportTrackAssetUnavailable(
-    @Param("roomId") roomId: string,
-    @Param("trackId") trackId: string,
-    @Body() body: unknown,
-    @Headers("x-session-token") sessionToken: string | undefined,
-    @Ip() ipAddress?: string
-  ) {
-    const userId = await this.getCurrentUserId(sessionToken);
-    await this.abuseProtection?.enforce("room:track-write", [
-      { name: "ip", value: ipAddress },
-      { name: "user", value: userId }
-    ], { limit: 1200, windowMs: 10 * 60 * 1000 });
-    const payload = parseRequestBody(reportTrackAssetUnavailableRequestSchema, body);
-    if (payload.trackId !== trackId) {
-      throw new BadRequestException("Track ID in path does not match request body.");
-    }
-    const result = await this.roomService.reportTrackAssetUnavailable(roomId, userId, payload);
-    if (result.playbackChanged) {
-      this.roomRealtimePublisher.emitPlaybackPatch(roomId, result.playback, result.roomRevision);
-    }
-    this.roomRealtimePublisher.emitTrackAssetUnavailable(roomId, {
-      trackId: result.track.id,
-      reason: result.reason,
-      roomRevision: result.roomRevision
-    });
-    return { ok: true, trackId: result.track.id, reason: result.reason };
-  }
-
-  private async validateTrackAssets(payload: RegisterTrackRequest | PrepareTrackAssetRequest) {
-    if (!payload.originalAsset && !payload.playbackAsset) {
-      // Soqaro Lite registers online tracks with metadata only and resolves
-      // upstream audio URLs on demand at playback time.
-      return;
-    }
-    if (!payload.originalAsset || !payload.playbackAsset) {
-      throw new BadRequestException("P2P v4 tracks require original and playback assets.");
-    }
-    if (
-      payload.originalAsset.fileHash !== payload.fileHash ||
-      payload.playbackAsset.sourceFileHash !== payload.fileHash
-    ) {
-      throw new BadRequestException("Track asset source hashes do not match the registered file.");
-    }
-    const { assetId: originalAssetId, ...originalManifest } = payload.originalAsset;
-    const { assetId: playbackAssetId, ...playbackManifest } = payload.playbackAsset;
-    const [expectedOriginalAssetId, expectedPlaybackAssetId] = await Promise.all([
-      computeAssetId(originalManifest),
-      computeAssetId(playbackManifest)
-    ]);
-    if (
-      originalAssetId !== expectedOriginalAssetId ||
-      playbackAssetId !== expectedPlaybackAssetId
-    ) {
-      throw new BadRequestException("Track asset ids do not match their canonical manifests.");
-    }
-  }
-
   @Delete(":roomId/tracks/:trackId")
   async deleteTrack(
     @Param("roomId") roomId: string,
@@ -596,24 +510,9 @@ export class RoomController {
     @Headers("x-session-token") sessionToken: string | undefined
   ) {
     const userId = await this.getCurrentUserId(sessionToken);
-    const getRoomSnapshot = this.roomService.getRoomSnapshot;
-    const beforeSnapshot = typeof getRoomSnapshot === "function"
-      ? await getRoomSnapshot.call(this.roomService, roomId, []).catch(() => null)
-      : null;
-    const deletedTrack = beforeSnapshot?.tracks.find((track) => track.id === trackId);
     const result = await this.roomService.removeTrack(roomId, userId, trackId);
     await this.playlistService.removeTrackFromPlaylists(trackId);
-    const librarySnapshot = await this.roomRealtimePublisher.emitLibrarySnapshot(roomId);
-    if (deletedTrack) {
-      this.roomRealtimePublisher.emitTrackDeleted(roomId, {
-        trackId,
-        fileHash: deletedTrack.fileHash,
-        originalAssetId: deletedTrack.originalAsset?.assetId ?? null,
-        playbackAssetId: deletedTrack.playbackAsset?.assetId ?? null,
-        roomRevision: librarySnapshot?.room.roomRevision ?? (beforeSnapshot?.room.roomRevision ?? 0) + 1,
-        deletedAt: new Date().toISOString()
-      });
-    }
+    await this.roomRealtimePublisher.emitLibrarySnapshot(roomId);
     return result;
   }
 
@@ -630,29 +529,13 @@ export class RoomController {
       { name: "user", value: userId }
     ], { limit: 1200, windowMs: 10 * 60 * 1000 });
     const payload = parseRequestBody(batchDeleteTracksRequestSchema, body);
-    const getRoomSnapshot = this.roomService.getRoomSnapshot;
-    const beforeSnapshot = typeof getRoomSnapshot === "function"
-      ? await getRoomSnapshot.call(this.roomService, roomId, []).catch(() => null)
-      : null;
     const result = await this.roomService.removeTracks(roomId, userId, payload.trackIds);
     await Promise.all(
       result.deletedTrackIds.map((trackId) =>
         this.playlistService.removeTrackFromPlaylists(trackId).catch(() => undefined)
       )
     );
-    const librarySnapshot = await this.roomRealtimePublisher.emitLibrarySnapshot(roomId);
-    const now = new Date().toISOString();
-    const revision = librarySnapshot?.room.roomRevision ?? (beforeSnapshot?.room.roomRevision ?? 0) + 1;
-    for (const track of result.deletedTracks) {
-      this.roomRealtimePublisher.emitTrackDeleted(roomId, {
-        trackId: track.id,
-        fileHash: track.fileHash,
-        originalAssetId: track.originalAsset?.assetId ?? null,
-        playbackAssetId: track.playbackAsset?.assetId ?? null,
-        roomRevision: revision,
-        deletedAt: now
-      });
-    }
+    await this.roomRealtimePublisher.emitLibrarySnapshot(roomId);
     return { ok: true, deletedTrackIds: result.deletedTrackIds };
   }
 
@@ -674,11 +557,17 @@ export class RoomController {
     @Param("roomId") roomId: string,
     @Param("trackId") trackId: string,
     @Headers("x-session-token") sessionToken: string | undefined,
+    @Query("quality") rawQuality?: string,
     @Query("refresh") refresh?: string
   ): Promise<ResolvedUpstreamTrack> {
     const userId = await this.getCurrentUserId(sessionToken);
-    if (refresh !== "1") {
-      const cached = this.roomMediaCache.getCachedUpstream(roomId, trackId);
+    const normalizedQuality = rawQuality?.trim() || "default";
+    const forceRefresh = refresh === "1";
+
+    if (forceRefresh) {
+      this.roomMediaCache.invalidateCachedUpstream(roomId, trackId);
+    } else {
+      const cached = this.roomMediaCache.getCachedUpstream(roomId, trackId, normalizedQuality);
       if (cached) {
         return cached;
       }
@@ -691,7 +580,7 @@ export class RoomController {
     }
     const sourceRef = track.sourceRef;
     if (!sourceRef?.trackId?.trim()) {
-      throw new NotFoundException("该曲目缺少在线音源标识，Lite 版仅支持在线曲目直连播放。");
+      throw new NotFoundException("该曲目缺少在线音源标识。");
     }
 
     const provider = sourceRef.provider;
@@ -706,24 +595,39 @@ export class RoomController {
       const [bvid, rawCid] = providerTrackId.split(":");
       const parsedCid = rawCid ? Number.parseInt(rawCid, 10) : undefined;
       const cid = typeof parsedCid === "number" && Number.isFinite(parsedCid) ? parsedCid : undefined;
-      const audio = await this.bilibiliService.resolveAudio(bvid!, cid);
+      const biliQuality = VALID_BILIBILI_QUALITIES.has(normalizedQuality as BilibiliRequestedQuality)
+        ? (normalizedQuality as BilibiliRequestedQuality)
+        : undefined;
+      const audio = await this.bilibiliService.resolveAudio(
+        bvid!,
+        cid,
+        biliQuality,
+        forceRefresh ? { forceRefresh: true } : undefined
+      );
+      const streamParams = new URLSearchParams();
+      if (biliQuality) streamParams.set("quality", biliQuality);
+      if (forceRefresh) streamParams.set("refresh", "1");
+      const streamQuery = streamParams.toString();
       resolved = {
         provider: "bilibili",
         providerTrackId,
         url: audio.url,
         mimeType: audio.mimeType || "audio/mp4",
         requiresReferer: true,
-        proxyStreamUrl: `/v1/providers/bilibili/tracks/${encodeURIComponent(providerTrackId)}/audio`,
+        proxyStreamUrl: `/v1/providers/bilibili/tracks/${encodeURIComponent(providerTrackId)}/audio${streamQuery ? `?${streamQuery}` : ""}`,
         resolvedAt: new Date().toISOString()
       };
     } else if (provider === "netease") {
       if (!this.neteaseService) {
         throw new ServiceUnavailableException("网易云音源服务未启用。");
       }
+      const neteaseQuality: NeteaseQuality = neteaseQualitySchema.safeParse(normalizedQuality).success
+        ? (normalizedQuality as NeteaseQuality)
+        : "exhigh";
       let lastError: unknown = null;
       for (const candidateUserId of accountUserIds) {
         try {
-          const audio = await this.neteaseService.resolveAudio(candidateUserId, providerTrackId, "exhigh");
+          const audio = await this.neteaseService.resolveAudio(candidateUserId, providerTrackId, neteaseQuality);
           resolved = {
             provider: "netease",
             providerTrackId,
@@ -745,10 +649,13 @@ export class RoomController {
       if (!this.qqMusicService) {
         throw new ServiceUnavailableException("QQ 音乐音源服务未启用。");
       }
+      const qqQuality: QqMusicQuality = qqMusicQualitySchema.safeParse(normalizedQuality).success
+        ? (normalizedQuality as QqMusicQuality)
+        : "exhigh";
       let lastError: unknown = null;
       for (const candidateUserId of accountUserIds) {
         try {
-          const audio = await this.qqMusicService.resolveAudio(candidateUserId, providerTrackId, "exhigh");
+          const audio = await this.qqMusicService.resolveAudio(candidateUserId, providerTrackId, qqQuality);
           resolved = {
             provider: "qqmusic",
             providerTrackId,
@@ -772,7 +679,7 @@ export class RoomController {
       throw new NotFoundException("不支持的在线音源类型。");
     }
 
-    this.roomMediaCache.setCachedUpstream(roomId, trackId, resolved);
+    this.roomMediaCache.setCachedUpstream(roomId, trackId, resolved, normalizedQuality);
     this.logger.log(`upstream.resolved room=${roomId} track=${trackId} provider=${resolved.provider} user=${userId}`);
     return resolved;
   }

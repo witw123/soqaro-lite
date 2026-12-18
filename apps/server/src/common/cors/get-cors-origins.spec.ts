@@ -41,10 +41,13 @@ describe("origin validation", () => {
     expect(isAllowedOrigin("https://attacker.invalid", "https://soqaro.invalid", [])).toBe(false);
   });
 
-  it("returns no fallback origins in production when CORS_ORIGINS is unset", () => {
+  it("returns local and native fallback origins when CORS_ORIGINS is unset in Lite", () => {
     process.env.NODE_ENV = "production";
     delete process.env.CORS_ORIGINS;
 
-    expect(getCorsOrigins()).toEqual([]);
+    const origins = getCorsOrigins();
+    expect(origins).toContain("http://localhost:3000");
+    expect(origins).toContain("http://127.0.0.1:3000");
+    expect(isAllowedOrigin("http://192.168.1.25:3000", null, origins)).toBe(true);
   });
 });

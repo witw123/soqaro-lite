@@ -26,7 +26,6 @@ import {
   getLocalStoredProfile,
   mergeProfileWithServer
 } from "@/features/personalization/local-personalization-store";
-import { roomAudioOutput } from "@/features/playback/room-audio-output";
 import { useSessionIdentity } from "@/features/session/use-session-identity";
 import { useWorkspacePageActive } from "@/features/workspace/page-activity";
 import {
@@ -70,7 +69,7 @@ export function DiscoverPage() {
   const router = useRouter();
   const pageActive = useWorkspacePageActive();
   const queryClient = useQueryClient();
-  const authEntryHref = buildWorkspaceAuthHref({ redirectTo: "/app/discover" });
+  const authEntryHref = buildWorkspaceAuthHref({ redirectTo: "/app" });
   const {
     activeSession,
     hydrated,
@@ -242,7 +241,6 @@ export function DiscoverPage() {
     if (!code.trim() || joinInFlightRef.current) return;
     joinInFlightRef.current = true;
 
-    void roomAudioOutput.primeOutputs({ localAudio: null });
     prewarmRoomRuntimeChunk();
     try {
       const joined = await soqaroApi.joinRoomByCode(code.trim(), password);

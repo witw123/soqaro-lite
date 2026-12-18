@@ -7,7 +7,7 @@ import { LocalPlayerProvider } from "@/features/playback/local-player-context";
 import { awayRoomChangeEvent, readAwayRoomId } from "@/lib/domain/away-room";
 import { DesktopLyricsProvider } from "@/features/playback/desktop-lyrics-context";
 import { ShellBackButton } from "./ShellBackButton";
-import { applyUiScale, appSettingsChangeEvent, getAppSettings } from "@/features/settings/settings-store";
+import { applyUiScale, applyUiTheme, appSettingsChangeEvent, getAppSettings } from "@/features/settings/settings-store";
 
 import { isCapacitorRuntime } from "@/lib/desktop/tauri";
 import { requestNotificationPermission } from "@/features/playback/system-notifications";
@@ -18,10 +18,8 @@ import { resolvePlaybackOwnership } from "@/features/playback/playback-ownership
 import { useSessionIdentity } from "@/features/session/use-session-identity";
 import { WorkspaceQueryProvider } from "@/features/workspace/workspace-query-provider";
 import { AppRouteShell } from "./AppRouteShell";
-import { StorageRootGate } from "./StorageRootGate";
+import { SoftGlassBackdrop } from "@/components/ui/soft-glass";
 
-// 房间运行时(实时引擎/P2P/音频编码)体量很大且只在进房后渲染,
-// 动态加载让落地页/发现页/登录页等无需首屏下载这 ~1MB 的运行时。
 const SoqaroApp = dynamic(
   () => import("@/components/soqaro-app").then((mod) => mod.SoqaroApp),
   { ssr: false }
@@ -33,7 +31,7 @@ const DesktopLyricsOverlay = dynamic(
 );
 
 export function PersistentRoomRuntime({ children }: { children: ReactNode }) {
-  return <StorageRootGate><RoomRuntime>{children}</RoomRuntime></StorageRootGate>;
+  return <RoomRuntime>{children}</RoomRuntime>;
 }
 
 function RoomRuntime({ children }: { children: ReactNode }) {
@@ -83,15 +81,17 @@ function RoomRuntime({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (isLyricsWindow) return;
-    const syncScale = () => {
-      applyUiScale(getAppSettings().layout.uiScale);
+    const syncAppearance = () => {
+      const settings = getAppSettings();
+      applyUiTheme(settings.uiTheme);
+      applyUiScale(settings.layout.uiScale);
     };
-    syncScale();
-    window.addEventListener(appSettingsChangeEvent, syncScale);
-    window.addEventListener("storage", syncScale);
+    syncAppearance();
+    window.addEventListener(appSettingsChangeEvent, syncAppearance);
+    window.addEventListener("storage", syncAppearance);
     return () => {
-      window.removeEventListener(appSettingsChangeEvent, syncScale);
-      window.removeEventListener("storage", syncScale);
+      window.removeEventListener(appSettingsChangeEvent, syncAppearance);
+      window.removeEventListener("storage", syncAppearance);
     };
   }, [isLyricsWindow]);
 
@@ -108,6 +108,7 @@ function RoomRuntime({ children }: { children: ReactNode }) {
 
   return (
     <DesktopLyricsProvider activeSource={owner}>
+      {!isLyricsWindow ? <SoftGlassBackdrop /> : null}
       <WorkspaceQueryProvider key={activeSession?.userId ?? "anonymous"}>
         <LocalPlayerProvider active={owner === "local"}>
           {shouldMountAppShell ? (

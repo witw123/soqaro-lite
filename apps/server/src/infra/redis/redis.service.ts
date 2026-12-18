@@ -17,6 +17,76 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   private readonly messageHandlers = new Map<string, Set<(payload: unknown) => void>>();
   private cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
+  readonly client = {
+    get: async (key: string): Promise<string | null> => this.readKv(key),
+    incr: async (key: string): Promise<number> => {
+      const existing = this.kv.get(key);
+      const now = Date.now();
+      const isValid = existing && (existing.expiresAt === null || existing.expiresAt > now);
+      const nextCount = isValid ? (Number.parseInt(existing.value, 10) || 0) + 1 : 1;
+      const expiresAt = isValid ? existing.expiresAt : null;
+      this.kv.set(key, { value: String(nextCount), expiresAt });
+      return nextCount;
+    },
+    expire: async (key: string, ttlSeconds: number): Promise<number> => {
+      const expiresAt = Date.now() + Math.max(1, Math.floor(ttlSeconds)) * 1000;
+      const kvEntry = this.kv.get(key);
+      if (kvEntry) {
+        kvEntry.expiresAt = expiresAt;
+        return 1;
+      }
+      const setEntry = this.sets.get(key);
+      if (setEntry) {
+        setEntry.expiresAt = expiresAt;
+        return 1;
+      }
+      return 0;
+    },
+    sadd: async (key: string, ...values: string[]): Promise<number> => {
+      const set = this.getOrCreateSet(key);
+      let added = 0;
+      for (const value of values) {
+        if (!set.has(value)) {
+          set.add(value);
+          added += 1;
+        }
+      }
+      return added;
+    },
+    smembers: async (key: string): Promise<string[]> => this.getSetMembers(key),
+    del: async (...keys: string[]) => {
+      let removed = 0;
+      for (const key of keys) {
+        const hadKey =
+          this.kv.delete(key) ||
+          this.sets.delete(key) ||
+          this.sortedSets.delete(key);
+        if (hadKey) {
+          removed += 1;
+        }
+      }
+      return removed;
+    },
+    scan: async (
+      _cursor: string,
+      _matchLiteral?: string,
+      pattern?: string,
+      _countLiteral?: string,
+      _count?: number
+    ): Promise<[string, string[]]> => {
+      const regex = pattern ? globToRegExp(pattern) : null;
+      const allKeys = new Set<string>([
+        ...this.kv.keys(),
+        ...this.sets.keys(),
+        ...this.sortedSets.keys()
+      ]);
+      const matched = regex
+        ? Array.from(allKeys).filter((key) => regex.test(key))
+        : Array.from(allKeys);
+      return ["0", matched];
+    }
+  };
+
   async onModuleInit() {
     this.cleanupTimer = setInterval(() => this.pruneExpired(), cleanupIntervalMs);
     this.cleanupTimer.unref?.();
@@ -362,4 +432,9 @@ function parseScoreBound(bound: number | string, fallback: number): number {
   if (normalized === "+inf" || normalized === "inf") return Infinity;
   const parsed = Number(normalized);
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function globToRegExp(pattern: string): RegExp {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp(`^${escaped}$`);
 }

@@ -48,7 +48,9 @@ export function buildRoomShareText(roomSnapshot: RoomSnapshot, origin: string): 
   const onlineCount = roomSnapshot.room.members.filter(
     (member) => member.presenceState === "online"
   ).length;
-  const roomContext = onlineCount > 0 ? `${onlineCount} 人在线` : "房间已就绪";
+  const headerLine = onlineCount > 0
+    ? `来「${roomName}」一起听歌（${onlineCount} 人在线）`
+    : `来「${roomName}」一起听歌`;
   const shareUrl = buildRoomShareUrl(origin, roomSnapshot.room.id);
   const trackLine = formatShareTrackLine(roomSnapshot);
   const joinCodeLine = roomSnapshot.room.hasPassword
@@ -56,7 +58,7 @@ export function buildRoomShareText(roomSnapshot: RoomSnapshot, origin: string): 
     : `房间码：${roomSnapshot.room.joinCode}`;
 
   return [
-    `来「${roomName}」一起听歌（${roomContext}）`,
+    headerLine,
     ...(trackLine ? [trackLine] : []),
     joinCodeLine,
     `点击加入 ${shareUrl}`

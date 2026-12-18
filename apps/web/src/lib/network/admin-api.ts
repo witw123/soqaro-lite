@@ -1,5 +1,8 @@
 import { apiBaseUrl } from "./api-client";
 import type {
+  AdminDatabaseBackup,
+  AdminDatabaseImportRequest,
+  AdminDatabaseImportResult,
   AdminIncident,
   AdminMaintenanceResult,
   AdminOverview,
@@ -83,6 +86,11 @@ export const adminApi = {
   session: () => request<AdminSession>("/v1/admin/session"),
   overview: () => request<AdminOverview>("/v1/admin/overview"),
   rooms: (query = "") => request<{ data: AdminRoomSummary[]; nextCursor: string | null; generatedAt: string }>(`/v1/admin/rooms${query ? `?q=${encodeURIComponent(query)}` : ""}`),
+  updateRoomHomeOrder: (orderedRoomIds: string[]) =>
+    request<{ ok: true; orderedRoomIds: string[] }>("/v1/admin/rooms/home-order", {
+      method: "PATCH",
+      body: JSON.stringify({ orderedRoomIds })
+    }),
   room: (roomId: string) => request<AdminRoomDetail>(`/v1/admin/rooms/${encodeURIComponent(roomId)}`),
   terminateRoom: (roomId: string, expectedJoinCode: string, reason: string) => request<{ ok: boolean; alreadyTerminated: boolean }>(`/v1/admin/rooms/${encodeURIComponent(roomId)}/terminate`, { method: "POST", body: JSON.stringify({ expectedJoinCode, reason }) }),
   controlPlayback: (roomId: string, action: "pause" | "play" | "next" | "clear-queue", reason?: string) =>
@@ -111,6 +119,34 @@ export const adminApi = {
   providerHealth: () => request<{ data: AdminProviderHealth[] }>("/v1/admin/system/providers"),
   trackStats: () => request<AdminTrackStats>("/v1/admin/stats/tracks"),
   runMaintenance: () => request<AdminMaintenanceResult>("/v1/admin/system/maintenance", { method: "POST" }),
+  exportDatabase: async (): Promise<{ backup: AdminDatabaseBackup; filename: string }> => {
+    const response = await fetch(`${apiBaseUrl}/v1/admin/database/export`, {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store"
+    });
+    if (!response.ok) {
+      let message = `导出失败 (${response.status})`;
+      try {
+        const body = (await response.json()) as { message?: string };
+        message = body.message ?? message;
+      } catch {
+        // plain response
+      }
+      throw new AdminApiError(message, response.status);
+    }
+    const disposition = response.headers.get("content-disposition") ?? "";
+    const match = disposition.match(/filename="([^"]+)"/i);
+    const fallbackStamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+$/, "").replace("T", "-");
+    const filename = match?.[1] ?? `soqaro-backup-${fallbackStamp}.json`;
+    const backup = (await response.json()) as AdminDatabaseBackup;
+    return { backup, filename };
+  },
+  importDatabase: (payload: AdminDatabaseImportRequest) =>
+    request<AdminDatabaseImportResult>("/v1/admin/database/import", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
   announcements: () => request<{ data: SystemAnnouncement[] }>("/v1/admin/announcements"),
   createAnnouncement: (payload: { title: string; content: string; isActive?: boolean }) =>
     request<SystemAnnouncement>("/v1/admin/announcements", { method: "POST", body: JSON.stringify(payload) }),

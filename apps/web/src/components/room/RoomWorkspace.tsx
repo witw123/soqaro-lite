@@ -6,8 +6,6 @@ import type {
   BilibiliTrackCandidate,
   NeteaseTrackCandidate,
   Playlist,
-  PeerDiagnosticsSnapshot,
-  PeerRecentEvent,
   RoomMemberPermissions,
   RoomSnapshot,
   QqMusicTrackCandidate,
@@ -17,29 +15,20 @@ import type {
 import type { RoomSocket } from "@/lib/network/ws-client";
 import { EmptyRoomState, RoomTransitionState } from "@/components/room/RoomPageStates";
 import { RoomDashboardView } from "@/components/room/RoomDashboardView";
-import type { CachedLibraryTrack, UploadedTrack } from "@/features/library/audio-utils";
-import type { LocalStorageSummary } from "@/features/upload/use-track-uploads";
 import { AppSidebar } from "@/components/shell";
-import type { LocalMemberPanelState } from "@/components/room/MembersPanel";
-import type { RoomPlaybackBarrierClock } from "@/features/playback/room-playback-clock";
 
 type RoomWorkspaceProps = {
   activeSession: AuthSession | null;
   statusMessage: string;
   statusTone: string;
   roomSnapshot: RoomSnapshot | null;
-  playbackBarrier?: RoomPlaybackBarrierClock | null;
   roomId: string | null;
   currentTrack: TrackMeta | null;
   currentPlaybackPositionRef?: React.MutableRefObject<number>;
   canControlPlayback: boolean;
   canDeleteRoom: boolean;
   canDisbandRoom: boolean;
-  uploadedTracks: Record<string, UploadedTrack>;
-  localStorageSummary: LocalStorageSummary;
   playlists: Playlist[];
-  onImportCachedTrack: (track: CachedLibraryTrack) => Promise<void>;
-  onSaveTrackToLocal: (track: TrackMeta) => Promise<void>;
   onLoadPlaylistIntoRoom: (playlistId: string) => Promise<void>;
   onImportNeteaseTrack: (track: NeteaseTrackCandidate) => Promise<void>;
   onImportQqMusicTrack: (track: QqMusicTrackCandidate) => Promise<void>;
@@ -51,11 +40,6 @@ type RoomWorkspaceProps = {
   onUpdateMemberPermissions: (memberId: string, permissions: RoomMemberPermissions) => Promise<boolean>;
   onRemoveMember: (memberId: string) => Promise<boolean>;
   onDeletePlaylist: (playlistId: string) => Promise<void>;
-  peerDiagnostics: PeerDiagnosticsSnapshot[];
-  peerRecentEvents: PeerRecentEvent[];
-  localMemberState: LocalMemberPanelState | null;
-  iceConfigSource: string;
-  iceConfigStatus: string;
   workspaceEntryHref: string;
   authEntryHref: string;
   showRoomTransitionState: boolean;
@@ -68,7 +52,6 @@ type RoomWorkspaceProps = {
   onAwayRoom: () => void;
   onLeaveRoom: () => void;
   onDeleteRoom: () => void;
-  onFilesSelected: (files: FileList | File[] | null) => Promise<void>;
   onAddToQueue: (trackId: string) => Promise<unknown>;
   canReorderQueue: boolean;
   canRemoveQueue: boolean;
@@ -85,7 +68,6 @@ type RoomWorkspaceProps = {
   onRefreshRoom: () => Promise<RoomSnapshot | null>;
   onRetryRecovery?: () => void;
   onTabChange: (tab: "library" | "search" | "local" | "members") => void;
-  onDiagnosticsVisibilityChange: (open: boolean) => void;
   onSeek: (positionMs: number) => void;
   socket: RoomSocket | null;
 };
@@ -95,17 +77,12 @@ function RoomWorkspaceBase({
   statusMessage,
   statusTone,
   roomSnapshot,
-  playbackBarrier,
   roomId,
   currentTrack,
   canControlPlayback,
   canDeleteRoom,
   canDisbandRoom,
-  uploadedTracks,
-  localStorageSummary,
   playlists,
-  onImportCachedTrack,
-  onSaveTrackToLocal,
   onLoadPlaylistIntoRoom,
   onImportNeteaseTrack,
   onImportQqMusicTrack,
@@ -117,11 +94,6 @@ function RoomWorkspaceBase({
   onUpdateMemberPermissions,
   onRemoveMember,
   onDeletePlaylist,
-  peerDiagnostics,
-  peerRecentEvents,
-  localMemberState,
-  iceConfigSource,
-  iceConfigStatus,
   workspaceEntryHref,
   authEntryHref,
   showRoomTransitionState,
@@ -134,7 +106,6 @@ function RoomWorkspaceBase({
   onAwayRoom,
   onLeaveRoom,
   onDeleteRoom,
-  onFilesSelected,
   onAddToQueue,
   canReorderQueue,
   canRemoveQueue,
@@ -151,22 +122,21 @@ function RoomWorkspaceBase({
   onRefreshRoom,
   onRetryRecovery,
   onTabChange,
-  onDiagnosticsVisibilityChange,
   onSeek,
   currentPlaybackPositionRef,
   socket
 }: RoomWorkspaceProps) {
   const playback = roomSnapshot?.room.playback;
   const host = roomSnapshot?.room.members.find((member) => member.role === "host");
-  const isPlaying = playback?.status === "playing" && playbackBarrier?.blocked !== true;
+  const isPlaying = playback?.status === "playing";
   const currentTrackDuration = currentTrack?.durationMs ?? 0;
-  const currentSourceOwnerNickname =
-    resolveCurrentSourceNickname(roomSnapshot?.room.members ?? [], playback?.sourceSessionId ?? null);
   const RoomView = RoomDashboardView;
 
   return (
-    <main className="relative box-border flex h-[calc(100*var(--app-dvh))] max-h-[calc(100*var(--app-dvh))] min-h-0 flex-col overflow-hidden bg-background pb-[var(--room-mobile-bottom-inset)] md:pl-60 lg:pb-[var(--room-desktop-bottom-inset)]" data-custom-layout-room-host="true">
-
+    <main
+      className="relative box-border flex h-[calc(100*var(--app-dvh))] max-h-[calc(100*var(--app-dvh))] min-h-0 flex-col overflow-hidden bg-background pb-[var(--room-mobile-bottom-inset)] md:pl-60 lg:pb-[var(--room-desktop-bottom-inset)]"
+      data-custom-layout-room-host="true"
+    >
       <div className="hidden md:contents">
         <AppSidebar
           hasBottomPlayer
@@ -175,7 +145,6 @@ function RoomWorkspaceBase({
           onAwayRoom={onAwayRoom}
         />
       </div>
-
 
       {roomSnapshot && statusMessage ? (
         <div
@@ -206,7 +175,6 @@ function RoomWorkspaceBase({
           {roomSnapshot ? (
             <RoomView
               roomSnapshot={roomSnapshot}
-              playbackBarrier={playbackBarrier}
               currentTrack={currentTrack}
               currentTrackDuration={currentTrackDuration}
               currentPlaybackPositionRef={currentPlaybackPositionRef}
@@ -216,12 +184,7 @@ function RoomWorkspaceBase({
               canControlPlayback={canControlPlayback}
               canDeleteRoom={canDeleteRoom}
               canDisbandRoom={canDisbandRoom}
-              currentSourceOwnerNickname={currentSourceOwnerNickname}
-              uploadedTracks={uploadedTracks}
-              localStorageSummary={localStorageSummary}
               playlists={playlists}
-              onImportCachedTrack={onImportCachedTrack}
-              onSaveTrackToLocal={onSaveTrackToLocal}
               onLoadPlaylistIntoRoom={onLoadPlaylistIntoRoom}
               onImportNeteaseTrack={onImportNeteaseTrack}
               onImportQqMusicTrack={onImportQqMusicTrack}
@@ -233,17 +196,11 @@ function RoomWorkspaceBase({
               onUpdateMemberPermissions={onUpdateMemberPermissions}
               onRemoveMember={onRemoveMember}
               onDeletePlaylist={onDeletePlaylist}
-              peerDiagnostics={peerDiagnostics}
-              peerRecentEvents={peerRecentEvents}
-              localMemberState={localMemberState}
-              iceConfigSource={iceConfigSource}
-              iceConfigStatus={iceConfigStatus}
               onCopyJoinCode={onCopyJoinCode}
               onShareRoom={onShareRoom}
               onAwayRoom={onAwayRoom}
               onLeaveRoom={onLeaveRoom}
               onDeleteRoom={onDeleteRoom}
-              onFilesSelected={onFilesSelected}
               onAddToQueue={onAddToQueue}
               onBatchAddToQueue={onBatchAddToQueue}
               canReorderQueue={canReorderQueue}
@@ -260,7 +217,6 @@ function RoomWorkspaceBase({
               onRefreshRoom={onRefreshRoom}
               socket={socket}
               onTabChange={onTabChange}
-              onDiagnosticsVisibilityChange={onDiagnosticsVisibilityChange}
               onSeek={onSeek}
             />
           ) : showRoomTransitionState ? (
@@ -284,10 +240,3 @@ function RoomWorkspaceBase({
 }
 
 export const RoomWorkspace = memo(RoomWorkspaceBase);
-
-export function resolveCurrentSourceNickname(
-  members: Array<Pick<RoomSnapshot["room"]["members"][number], "id" | "nickname">>,
-  sourceSessionId: string | null
-) {
-  return members.find((member) => member.id === sourceSessionId)?.nickname ?? null;
-}

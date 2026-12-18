@@ -9,6 +9,8 @@ import {
   ThemeAwareNavIcon,
   type ThemeNavIconName
 } from "@/components/icons/ThemeIcons";
+import { Glass } from "glisse";
+import { useSoftGlassState } from "@/components/ui/soft-glass";
 import { storeAwayRoomId } from "@/lib/domain/away-room";
 import { runRoomViewTransition } from "@/lib/ui/room-view-transition";
 import {
@@ -22,7 +24,7 @@ import {
   type ThemePreference
 } from "@/features/settings/settings-store";
 
-export type AppNavItemId = "home" | "discover" | "playlists" | "profile" | "settings";
+export type AppNavItemId = "home" | "playlists" | "settings";
 
 type AppSidebarProps = {
   activeItem?: AppNavItemId;
@@ -61,9 +63,14 @@ export function AppSidebar({
   const [collapsed, setCollapsed] = useState(true);
   const [customLayoutEnabled, setCustomLayoutEnabled] = useState(false);
   const [themePreference, setThemePreference] = useState<ThemePreference>("dark");
-  const desktopBottomOffsetClass = hasBottomPlayer
-    ? "md:bottom-16 lg:bottom-16"
-    : "md:bottom-0";
+  const { enabled: isSoftGlass, mode: softGlassMode } = useSoftGlassState();
+  const desktopBottomOffsetClass = isSoftGlass
+    ? hasBottomPlayer
+      ? "md:bottom-[5.25rem] lg:bottom-[5.25rem]"
+      : "md:bottom-3 lg:bottom-3"
+    : hasBottomPlayer
+      ? "md:bottom-16 lg:bottom-16"
+      : "md:bottom-0";
 
   const resolvedRoomId = roomId ?? (pathname.startsWith("/room/") ? pathname.split("/")[2] : null);
 
@@ -165,12 +172,8 @@ export function AppSidebar({
     ? "h-10 w-10 shrink-0 rounded-lg px-0"
     : "w-full rounded-xl px-3 py-3 text-sm";
 
-  return (
-    <aside
-      className={`app-sidebar relative z-40 mx-3 mb-3 overflow-hidden rounded-2xl border-[0.5px] border-surface-border bg-background-secondary pt-[env(safe-area-inset-top)] text-foreground shadow-2xl md:flex md:flex-col md:fixed md:top-0 md:left-0 md:right-auto md:mx-0 md:mb-0 md:rounded-none md:border-b-0 md:border-l-0 md:border-t-0 md:border-r-[0.5px] md:border-surface-border md:pt-0 ${desktopBottomOffsetClass}`}
-      data-custom-layout-item="sidebar"
-      aria-label="主导航"
-    >
+  const sidebarInner = (
+    <>
       <div className={`flex items-center gap-3 border-b-[0.5px] border-surface-border md:flex-col md:items-stretch ${compactMobile ? "px-3 py-2.5" : "px-4 py-3"} md:px-2 md:py-3`}>
         <Link
           href="/app"
@@ -190,7 +193,41 @@ export function AppSidebar({
 
       <div className={`hide-scrollbar flex min-h-0 flex-1 items-center overflow-hidden md:flex-col md:items-stretch md:gap-2.5 md:p-2 ${compactMobile ? "gap-2 p-1.5" : "gap-3 p-2.5"}`}>
         <nav className="hide-scrollbar flex min-w-0 flex-1 flex-wrap items-center gap-1 overflow-x-hidden md:min-h-0 md:flex-col md:items-stretch md:overflow-y-auto md:overflow-x-hidden" aria-label="工作区">
-          {navItems.map((item) => {
+          {!collapsed && (
+            <div className="hidden px-3 pt-2 pb-1 text-xs font-medium text-foreground-muted select-none md:block">
+              探索
+            </div>
+          )}
+          {navItems
+            .filter((item) => item.group === "explore")
+            .map((item) => {
+              const isActive = currentItem === item.id;
+              return (
+                <Link
+                  key={item.id}
+                  href={item.href as Route}
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={(event) => handleNavigateAway(event, item.href)}
+                  onPointerDown={() => setPendingItemId(item.id)}
+                  title={collapsed ? item.label : undefined}
+                  className={`app-sidebar__nav-item group relative flex min-h-10 min-w-0 flex-1 flex-col items-center justify-center rounded-xl font-medium transition-colors duration-150 sm:flex-row sm:gap-2.5 sm:px-3 sm:py-2 sm:text-xs md:flex-none md:justify-start md:gap-3 md:px-3 md:py-2 md:text-sm ${compactMobile ? "gap-0.5 px-0.5 py-1.5 text-xs" : "gap-1 px-1 py-2 text-xs"} ${
+                    isActive ? "app-sidebar__nav-item--active font-semibold" : ""
+                  } ${collapsed ? "md:justify-center md:px-2" : ""}`}
+                >
+                  <ThemeAwareNavIcon name={item.icon} />
+                  <span className={`truncate ${collapsed ? "md:hidden" : ""}`}>{item.label}</span>
+                </Link>
+              );
+            })}
+
+          {!collapsed && (
+            <div className="hidden px-3 pt-3 pb-1 text-xs font-medium text-foreground-muted select-none md:block">
+              音乐空间
+            </div>
+          )}
+          {navItems
+            .filter((item) => item.group === "library")
+            .map((item) => {
               const isActive = currentItem === item.id;
               return (
                 <Link
@@ -245,7 +282,36 @@ export function AppSidebar({
           </button>
         </div>
       </div>
+    </>
+  );
 
+  if (isSoftGlass) {
+    return (
+      <aside
+        className={`app-sidebar relative z-40 mx-3 mb-3 text-foreground md:flex md:flex-col md:fixed md:top-3 md:left-2.5 md:right-auto md:mx-0 md:mb-0 ${desktopBottomOffsetClass}`}
+        data-custom-layout-item="sidebar"
+        aria-label="主导航"
+      >
+        <Glass
+          variant="regular"
+          data-theme={softGlassMode}
+          data-glisse-surface="true"
+          className="flex h-full min-h-0 w-full flex-col pt-[env(safe-area-inset-top)] md:pt-0"
+          style={{ borderRadius: 20 }}
+        >
+          {sidebarInner}
+        </Glass>
+      </aside>
+    );
+  }
+
+  return (
+    <aside
+      className={`app-sidebar relative z-40 mx-3 mb-3 overflow-hidden rounded-2xl border-[0.5px] border-surface-border bg-background-secondary pt-[env(safe-area-inset-top)] text-foreground shadow-2xl md:flex md:flex-col md:fixed md:top-0 md:left-0 md:right-auto md:mx-0 md:mb-0 md:rounded-none md:border-b-0 md:border-l-0 md:border-t-0 md:border-r-[0.5px] md:border-surface-border md:pt-0 ${desktopBottomOffsetClass}`}
+      data-custom-layout-item="sidebar"
+      aria-label="主导航"
+    >
+      {sidebarInner}
     </aside>
   );
 }
@@ -299,17 +365,8 @@ function resolveActiveItem(pathname: string | null): AppNavItemId | null {
   if (pathname?.startsWith("/app/settings")) {
     return "settings";
   }
-  if (pathname?.startsWith("/app/discover")) {
-    return "discover";
-  }
-  if (pathname?.startsWith("/app/search")) {
-    return "discover";
-  }
   if (pathname?.startsWith("/app/playlists")) {
     return "playlists";
-  }
-  if (pathname?.startsWith("/app/profile")) {
-    return "profile";
   }
   if (pathname === "/app" || pathname === "/rooms" || (pathname?.startsWith("/room") ?? false)) {
     return "home";

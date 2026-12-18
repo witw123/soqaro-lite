@@ -22,7 +22,23 @@ import { createGlobalRateLimitMiddleware } from "./common/http/global-rate-limit
 async function bootstrap() {
   validateRuntimeConfig();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
-  app.useBodyParser("json", { limit: "2mb" });
+  const maxDefaultJsonBytes = 2 * 1024 * 1024;
+  app.useBodyParser("json", {
+    limit: "50mb",
+    verify: (request: Request, _response: Response, buffer: Buffer) => {
+      if (buffer.length > maxDefaultJsonBytes && request.path !== "/v1/admin/database/import") {
+        const error = new Error("request entity too large") as Error & {
+          status?: number;
+          statusCode?: number;
+          type?: string;
+        };
+        error.status = 413;
+        error.statusCode = 413;
+        error.type = "entity.too.large";
+        throw error;
+      }
+    }
+  });
   app.useBodyParser("urlencoded", { limit: "2mb", extended: true });
   const trustProxy = resolveTrustProxy();
   const corsOrigins = getCorsOrigins();

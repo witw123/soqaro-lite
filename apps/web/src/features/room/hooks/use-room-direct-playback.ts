@@ -1,0 +1,490 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import {
+  errorCodes,
+  isRoomLoginProvider,
+  type ErrorCode,
+  type PlaybackSnapshot,
+  type RoomLoginProvider,
+  type TrackMeta
+} from "@soqaro/shared";
+import {
+  applyAudioSource,
+  resolveTrackDirectPlaybackSource,
+  SoqaroApiError,
+  type ProviderAudioQuality
+} from "@/lib/network/soqaro-api";
+import { resolveRoomPlaybackPositionMs } from "@/features/playback/room-playback-clock";
+
+const DRIFT_CORRECTION_INTERVAL_MS = 1_000;
+const DRIFT_SOFT_SYNC_THRESHOLD_SEC = 0.25;
+const DRIFT_RESEEK_THRESHOLD_SEC = 2.0;
+const PAUSED_RESEEK_THRESHOLD_SEC = 0.4;
+const BILIBILI_MAX_AUTO_RECOVERY_ATTEMPTS = 3;
+
+const PROVIDER_AUTH_ERROR_CODES = new Set<ErrorCode>([
+  errorCodes.neteaseAccountRequired,
+  errorCodes.neteaseAuthExpired,
+  errorCodes.qqMusicAccountRequired,
+  errorCodes.qqMusicAuthExpired
+]);
+
+export type RoomStreamError = {
+  provider: RoomLoginProvider | null;
+  trackId: string;
+  message: string;
+  code?: ErrorCode | null;
+  authRequired?: boolean;
+};
+
+type UseRoomDirectPlaybackOptions = {
+  audioRef: RefObject<HTMLAudioElement | null>;
+  active: boolean;
+  roomId?: string | null;
+  playback: PlaybackSnapshot | null | undefined;
+  currentTrack: TrackMeta | null | undefined;
+  preferredQuality: ProviderAudioQuality;
+  volume: number;
+  canAdvanceTrack?: boolean;
+  onTrackEnded?: () => void | Promise<unknown>;
+};
+
+function appendRetryParam(url: string, retryNonce: number) {
+  if (retryNonce <= 0) return url;
+  const separator = url.includes("?") ? "&" : "?";
+  return `${url}${separator}r=${retryNonce}`;
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+function formatResolveError(
+  error: unknown,
+  track: TrackMeta
+): RoomStreamError {
+  const loginProvider = isRoomLoginProvider(track.sourceType) ? track.sourceType : null;
+  const providerLabel = loginProvider === "netease" ? "网易云音乐" : "QQ音乐";
+
+  if (error instanceof SoqaroApiError) {
+    const authRequired = Boolean(error.code && PROVIDER_AUTH_ERROR_CODES.has(error.code));
+    if (authRequired && loginProvider) {
+      const isExpired =
+        error.code === errorCodes.neteaseAuthExpired ||
+        error.code === errorCodes.qqMusicAuthExpired;
+      return {
+        provider: loginProvider,
+        trackId: track.id,
+        code: error.code,
+        authRequired: true,
+        message: isExpired
+          ? `${providerLabel}登录已过期，请重新扫码登录。`
+          : `当前房间播放${providerLabel}歌曲，请先登录${providerLabel}账号。`
+      };
+    }
+
+    return {
+      provider: loginProvider,
+      trackId: track.id,
+      code: error.code,
+      authRequired: false,
+      message: error.message || "无法获取上游音源地址，请稍后重试。"
+    };
+  }
+
+  return {
+    provider: loginProvider,
+    trackId: track.id,
+    code: null,
+    authRequired: false,
+    message: loginProvider
+      ? `无法获取${providerLabel}音源，请确认已登录对应账号或重试。`
+      : "音频流加载失败，请稍后重试。"
+  };
+}
+
+export function useRoomDirectPlayback(options: UseRoomDirectPlaybackOptions) {
+  const {
+    audioRef,
+    active,
+    roomId = null,
+    playback,
+    currentTrack,
+    preferredQuality,
+    volume,
+    canAdvanceTrack = false,
+    onTrackEnded
+  } = options;
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [streamError, setStreamError] = useState<RoomStreamError | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+
+  const loadedSourceKeyRef = useRef<string | null>(null);
+  const playbackRef = useRef(playback);
+  playbackRef.current = playback;
+  const currentTrackRef = useRef(currentTrack);
+  currentTrackRef.current = currentTrack;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const canAdvanceTrackRef = useRef(canAdvanceTrack);
+  canAdvanceTrackRef.current = canAdvanceTrack;
+  const onTrackEndedRef = useRef(onTrackEnded);
+  onTrackEndedRef.current = onTrackEnded;
+  const lastEndedKeyRef = useRef<string | null>(null);
+  const playAttemptIdRef = useRef(0);
+  const autoRecoveryAttemptsRef = useRef<{ key: string; count: number }>({ key: "", count: 0 });
+  const preferredQualityRef = useRef(preferredQuality);
+  preferredQualityRef.current = preferredQuality;
+
+  const retryPlayback = useCallback(() => {
+    setStreamError(null);
+    loadedSourceKeyRef.current = null;
+    setRetryNonce((value) => value + 1);
+  }, []);
+
+  const computeTargetPositionSec = useCallback(() => {
+    const snap = playbackRef.current;
+    const track = currentTrackRef.current;
+    if (!snap || !track) return 0;
+    const ms = resolveRoomPlaybackPositionMs(snap, track.durationMs);
+    return Math.max(0, ms / 1000);
+  }, []);
+
+  const syncElementToPlayback = useCallback(
+    async (syncOptions?: { forceSeek?: boolean }): Promise<boolean> => {
+      const audio = audioRef.current;
+      const snap = playbackRef.current;
+      const track = currentTrackRef.current;
+      if (!audio || !activeRef.current || !snap || !track || !audio.getAttribute("src")) {
+        return true;
+      }
+
+      const targetSec = computeTargetPositionSec();
+      const hasMetadata = audio.readyState >= 1;
+
+      if (snap.status !== "playing") {
+        if (!audio.paused) {
+          audio.pause();
+        }
+        if (audio.playbackRate !== 1) {
+          audio.playbackRate = 1;
+        }
+        if (hasMetadata && Math.abs(audio.currentTime - targetSec) > PAUSED_RESEEK_THRESHOLD_SEC) {
+          try {
+            audio.currentTime = targetSec;
+          } catch {
+            // Ignore seek failure while media metadata is still settling.
+          }
+        }
+        setAutoplayBlocked(false);
+        return true;
+      }
+
+      if (hasMetadata) {
+        const drift = Math.abs(audio.currentTime - targetSec);
+        if (syncOptions?.forceSeek || drift >= DRIFT_RESEEK_THRESHOLD_SEC) {
+          if (audio.playbackRate !== 1) {
+            audio.playbackRate = 1;
+          }
+          try {
+            audio.currentTime = targetSec;
+          } catch {
+            // Ignore seek failure while media metadata is still settling.
+          }
+        }
+      }
+
+      if (!audio.paused) {
+        setAutoplayBlocked(false);
+        return true;
+      }
+
+      const attemptId = ++playAttemptIdRef.current;
+      try {
+        await audio.play();
+        if (attemptId === playAttemptIdRef.current) {
+          setAutoplayBlocked(false);
+          setStreamError(null);
+        }
+        return true;
+      } catch (error) {
+        if (attemptId !== playAttemptIdRef.current || !activeRef.current) {
+          return false;
+        }
+        const name = error instanceof Error ? error.name : "";
+        if (name === "AbortError") {
+          return false;
+        }
+        if (name === "NotAllowedError") {
+          setAutoplayBlocked(true);
+          return false;
+        }
+        return false;
+      }
+    },
+    [audioRef, computeTargetPositionSec]
+  );
+
+  // Keep element volume aligned.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !active) return;
+    audio.volume = Math.max(0, Math.min(1, volume));
+  }, [active, audioRef, volume]);
+
+  const activeTrackId = currentTrack?.id ?? null;
+  const activeSourceType = currentTrack?.sourceType ?? null;
+  const activeSourceRefId = currentTrack?.sourceRef?.trackId ?? null;
+  const activeMediaEpoch = playback?.mediaEpoch ?? null;
+
+  // Resolve and load upstream direct audio source whenever track, mediaEpoch, quality, or retry changes.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    if (!active || !activeTrackId || activeMediaEpoch === null) {
+      playAttemptIdRef.current += 1;
+      loadedSourceKeyRef.current = null;
+      if (!audio.paused) {
+        audio.pause();
+      }
+      if (audio.hasAttribute("src")) {
+        audio.removeAttribute("src");
+        audio.load();
+      }
+      setAutoplayBlocked(false);
+      setStreamError(null);
+      return;
+    }
+
+    const track = currentTrackRef.current;
+    if (!track || track.id !== activeTrackId) return;
+
+    const nextSourceKey = `${roomId ?? ""}|${activeTrackId}|${activeSourceType ?? ""}|${activeSourceRefId ?? ""}|${activeMediaEpoch}|${preferredQuality}|${retryNonce}`;
+    if (loadedSourceKeyRef.current === nextSourceKey) {
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+    setStreamError(null);
+
+    void resolveTrackDirectPlaybackSource(track, preferredQuality, controller.signal, {
+      roomId,
+      refresh: retryNonce > 0
+    })
+      .then((resolved) => {
+        if (cancelled || !activeRef.current) return;
+        const element = audioRef.current;
+        if (!element) return;
+
+        if (!resolved) {
+          loadedSourceKeyRef.current = null;
+          element.pause();
+          if (element.hasAttribute("src")) {
+            element.removeAttribute("src");
+            element.load();
+          }
+          setStreamError({
+            provider: isRoomLoginProvider(track.sourceType) ? track.sourceType : null,
+            trackId: track.id,
+            code: null,
+            authRequired: false,
+            message: "当前歌曲缺少可播放的上游音源地址。"
+          });
+          return;
+        }
+
+        // Only append cache-busting retry query param to Soqaro proxy URLs (Bilibili);
+        // third-party signed CDN URLs (NetEase/QQ Music/Alist) are freshly resolved on retry.
+        const finalSource = resolved.useCredentials
+          ? { ...resolved, url: appendRetryParam(resolved.url, retryNonce) }
+          : resolved;
+
+        loadedSourceKeyRef.current = nextSourceKey;
+        element.pause();
+        applyAudioSource(element, finalSource);
+        element.load();
+        void syncElementToPlayback({ forceSeek: true });
+      })
+      .catch((error) => {
+        if (cancelled || isAbortError(error) || !activeRef.current) {
+          return;
+        }
+        const element = audioRef.current;
+        loadedSourceKeyRef.current = null;
+        if (element) {
+          element.pause();
+          if (element.hasAttribute("src")) {
+            element.removeAttribute("src");
+            element.load();
+          }
+        }
+        setStreamError(formatResolveError(error, track));
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    active,
+    activeMediaEpoch,
+    activeSourceRefId,
+    activeSourceType,
+    activeTrackId,
+    audioRef,
+    preferredQuality,
+    retryNonce,
+    roomId,
+    syncElementToPlayback
+  ]);
+
+  // Sync play/pause/seek state onto the already-loaded audio element.
+  useEffect(() => {
+    if (!active || !playback || !currentTrack || !loadedSourceKeyRef.current) {
+      return;
+    }
+    void syncElementToPlayback({ forceSeek: true });
+  }, [
+    active,
+    currentTrack,
+    playback,
+    playback?.currentTrackId,
+    playback?.mediaEpoch,
+    playback?.playbackRevision,
+    playback?.status,
+    playback?.positionMs,
+    playback?.startedAt,
+    syncElementToPlayback
+  ]);
+
+  // Listen to audio readiness and error events.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !active) return;
+
+    const handleReady = () => {
+      void syncElementToPlayback({ forceSeek: true });
+    };
+
+    const handleError = () => {
+      if (!activeRef.current) return;
+      const track = currentTrackRef.current;
+      if (!track || !audio.getAttribute("src")) return;
+
+      // Bilibili CDN edges / loopback proxy tokens can expire mid-playback or after long pause;
+      // automatically evict server cache and reconnect up to 3 times before surfacing an error.
+      if (track.sourceType === "bilibili") {
+        const snap = playbackRef.current;
+        const recoveryKey = `${track.id}|${snap?.mediaEpoch ?? 0}|${preferredQualityRef.current}`;
+        const prev = autoRecoveryAttemptsRef.current;
+        const attemptCount = prev.key === recoveryKey ? prev.count : 0;
+        if (attemptCount < BILIBILI_MAX_AUTO_RECOVERY_ATTEMPTS) {
+          autoRecoveryAttemptsRef.current = { key: recoveryKey, count: attemptCount + 1 };
+          retryPlayback();
+          return;
+        }
+      }
+
+      const loginProvider = isRoomLoginProvider(track.sourceType) ? track.sourceType : null;
+      setStreamError({
+        provider: loginProvider,
+        trackId: track.id,
+        code: null,
+        authRequired: false,
+        message: loginProvider
+          ? `无法播放${loginProvider === "netease" ? "网易云音乐" : "QQ音乐"}直链，请尝试重试或重新登录账号。`
+          : "音频流加载失败，请稍后重试。"
+      });
+    };
+
+    const handleEnded = () => {
+      if (!activeRef.current || !canAdvanceTrackRef.current) return;
+      const snap = playbackRef.current;
+      const track = currentTrackRef.current;
+      if (!snap || !track || snap.status !== "playing") return;
+      const endedKey = `${track.id}:${snap.mediaEpoch}:${snap.playbackRevision}`;
+      if (lastEndedKeyRef.current === endedKey) return;
+      lastEndedKeyRef.current = endedKey;
+      void onTrackEndedRef.current?.();
+    };
+
+    audio.addEventListener("loadedmetadata", handleReady);
+    audio.addEventListener("canplay", handleReady);
+    audio.addEventListener("error", handleError);
+    audio.addEventListener("ended", handleEnded);
+    return () => {
+      audio.removeEventListener("loadedmetadata", handleReady);
+      audio.removeEventListener("canplay", handleReady);
+      audio.removeEventListener("error", handleError);
+      audio.removeEventListener("ended", handleEnded);
+    };
+  }, [active, audioRef, retryPlayback, syncElementToPlayback]);
+
+  // Periodic drift correction while playing.
+  useEffect(() => {
+    if (!active || playback?.status !== "playing" || !currentTrack) {
+      return;
+    }
+
+    const audioElement = audioRef.current;
+    const timer = window.setInterval(() => {
+      const audio = audioRef.current;
+      if (!audio || audio.paused || audio.seeking || audio.readyState < 2) {
+        return;
+      }
+      const targetSec = computeTargetPositionSec();
+      const signedDrift = audio.currentTime - targetSec;
+      const absDrift = Math.abs(signedDrift);
+      if (absDrift >= DRIFT_RESEEK_THRESHOLD_SEC) {
+        if (audio.playbackRate !== 1) {
+          audio.playbackRate = 1;
+        }
+        try {
+          audio.currentTime = targetSec;
+        } catch {
+          // Ignore transient seek errors while buffering.
+        }
+      } else if (absDrift >= DRIFT_SOFT_SYNC_THRESHOLD_SEC) {
+        const nextRate = signedDrift < 0 ? 1.03 : 0.97;
+        if (Math.abs(audio.playbackRate - nextRate) > 0.001) {
+          audio.playbackRate = nextRate;
+        }
+      } else if (audio.playbackRate !== 1) {
+        audio.playbackRate = 1;
+      }
+    }, DRIFT_CORRECTION_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(timer);
+      if (audioElement && audioElement.playbackRate !== 1) {
+        audioElement.playbackRate = 1;
+      }
+    };
+  }, [active, audioRef, computeTargetPositionSec, currentTrack, playback?.status]);
+
+  const unlockAudio = useCallback(async () => {
+    return syncElementToPlayback({ forceSeek: true });
+  }, [syncElementToPlayback]);
+
+  const getLocalPlaybackPositionMs = useCallback(() => {
+    const audio = audioRef.current;
+    if (!audio || !activeRef.current || audio.paused || audio.readyState < 2) {
+      return null;
+    }
+    if (!Number.isFinite(audio.currentTime)) {
+      return null;
+    }
+    return Math.max(0, Math.round(audio.currentTime * 1000));
+  }, [audioRef]);
+
+  return {
+    autoplayBlocked,
+    streamError,
+    unlockAudio,
+    retryPlayback,
+    getLocalPlaybackPositionMs
+  };
+}

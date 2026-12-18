@@ -2,7 +2,7 @@
 
 import { memo, type ReactNode } from "react";
 import Link from "next/link";
-import { Plus, RotateCw, User } from "lucide-react";
+import { Plus, RotateCw, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { RoomFilterValue } from "./room-gallery-layout";
 
@@ -62,7 +62,7 @@ export const RoomLobbyToolbar = memo(function RoomLobbyToolbar({
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg border-hairline border-surface-border bg-surface text-foreground-muted transition-colors duration-[250ms] ease-out hover:bg-surface-hover hover:text-foreground active:scale-95"
               href="/app/settings"
             >
-              <User className="h-3.5 w-3.5" />
+              <Settings className="h-3.5 w-3.5" />
             </Link>
           </div>
         </header>

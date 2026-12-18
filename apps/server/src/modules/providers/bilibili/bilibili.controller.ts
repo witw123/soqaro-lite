@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Head,
   Headers,
   HttpException,
   HttpStatus,
@@ -157,7 +158,22 @@ export class BilibiliController {
     );
     const payload = parseRequestBody(bilibiliResolveAudioQuerySchema, query);
     const { bvid, cid } = this.parseTrackId(trackId, payload.cid?.toString());
-    return this.service.resolveAudio(bvid, cid, payload.quality);
+    return payload.refresh === "1"
+      ? this.service.resolveAudio(bvid, cid, payload.quality, { forceRefresh: true })
+      : this.service.resolveAudio(bvid, cid, payload.quality);
+  }
+
+  @Head("tracks/:trackId/audio")
+  async headAudioStream(
+    @Param("trackId") trackId: string,
+    @Query() query: Record<string, unknown>,
+    @Headers("x-session-token") token: string | undefined,
+    @Headers("range") range: string | undefined,
+    @Headers("if-range") ifRange: string | undefined,
+    @Req() req: Request,
+    @Res() res: Response
+  ) {
+    return this.handleAudioStream(trackId, query, token, range, ifRange, req, res, "HEAD");
   }
 
   @Get("tracks/:trackId/audio")
@@ -167,7 +183,21 @@ export class BilibiliController {
     @Headers("x-session-token") token: string | undefined,
     @Headers("range") range: string | undefined,
     @Req() req: Request,
-    @Res() res: Response
+    @Res() res: Response,
+    @Headers("if-range") ifRange?: string
+  ) {
+    return this.handleAudioStream(trackId, query, token, range, ifRange, req, res, "GET");
+  }
+
+  private async handleAudioStream(
+    trackId: string,
+    query: Record<string, unknown>,
+    token: string | undefined,
+    range: string | undefined,
+    ifRange: string | undefined,
+    req: Request,
+    res: Response,
+    method: "GET" | "HEAD"
   ) {
     const userId = await this.requireUser(token);
     await this.abuseProtection?.enforce(
@@ -185,15 +215,33 @@ export class BilibiliController {
     if (normalizedRange && !BYTE_RANGE_HEADER_PATTERN.test(normalizedRange)) {
       throw new HttpException("Range 请求头格式无效", HttpStatus.BAD_REQUEST);
     }
+    const normalizedIfRange = ifRange?.trim() || undefined;
 
     let streamResult;
     try {
-      streamResult = await this.service.openAudioStream(
-        bvid,
-        cid,
-        payload.quality,
-        normalizedRange
-      );
+      const forceRefresh = payload.refresh === "1";
+      const openOptions =
+        method === "HEAD" || normalizedIfRange || forceRefresh
+          ? {
+              ...(method === "HEAD" ? { method } : {}),
+              ...(normalizedIfRange ? { ifRange: normalizedIfRange } : {}),
+              ...(forceRefresh ? { forceRefresh: true } : {})
+            }
+          : undefined;
+      streamResult = openOptions
+        ? await this.service.openAudioStream(
+            bvid,
+            cid,
+            payload.quality,
+            normalizedRange,
+            openOptions
+          )
+        : await this.service.openAudioStream(
+            bvid,
+            cid,
+            payload.quality,
+            normalizedRange
+          );
     } catch (error) {
       if (error instanceof HttpException && error.getStatus() < HttpStatus.INTERNAL_SERVER_ERROR) {
         throw error;
@@ -226,8 +274,16 @@ export class BilibiliController {
     // 设置响应状态码（200 或 206）
     res.status(streamResult.status);
 
+    // 部分 B 站 CDN 返回 application/octet-stream，macOS Safari/WKWebView 会拒绝解码；
+    // 缺失或八进制流统一改写为 audio/mp4（对照 bili-music proxy.rs）。
+    const upstreamContentType = streamResult.headers["content-type"]?.trim() ?? "";
+    const normalizedContentType =
+      !upstreamContentType || upstreamContentType.toLowerCase() === "application/octet-stream"
+        ? "audio/mp4"
+        : upstreamContentType;
+
     // 标准流媒体响应头
-    res.setHeader("Content-Type", "audio/mp4");
+    res.setHeader("Content-Type", normalizedContentType);
     res.setHeader("Accept-Ranges", "bytes");
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("Content-Disposition", "inline");
@@ -238,6 +294,17 @@ export class BilibiliController {
     }
     if (streamResult.headers["content-range"]) {
       res.setHeader("Content-Range", streamResult.headers["content-range"]);
+    }
+    if (streamResult.headers["etag"]) {
+      res.setHeader("ETag", streamResult.headers["etag"]);
+    }
+    if (streamResult.headers["last-modified"]) {
+      res.setHeader("Last-Modified", streamResult.headers["last-modified"]);
+    }
+
+    if (method === "HEAD") {
+      res.end();
+      return;
     }
 
     // 将 Fetch ReadableStream 桥接到 Node.js Response

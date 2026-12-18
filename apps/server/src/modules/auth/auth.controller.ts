@@ -199,7 +199,7 @@ export class AuthController {
       path: "/",
       httpOnly: true,
       sameSite: "strict",
-      secure: process.env.COOKIE_SECURE === "true"
+      secure: process.env.NODE_ENV === "production"
     });
     return result;
   }
@@ -521,7 +521,7 @@ function setUserSessionCookie(response: Response | undefined, token: string) {
   response?.cookie(userSessionCookieName, token, {
     httpOnly: true,
     sameSite: "strict",
-    secure: process.env.COOKIE_SECURE === "true",
+    secure: process.env.NODE_ENV === "production",
     maxAge: 14 * 24 * 60 * 60 * 1000,
     path: "/"
   });

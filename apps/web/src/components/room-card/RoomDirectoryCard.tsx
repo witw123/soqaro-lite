@@ -4,7 +4,6 @@
 import { memo, useCallback, type CSSProperties } from "react";
 import type { RoomDirectoryItem, RoomType } from "@soqaro/shared";
 import { ArtisticRoomStageScene } from "./ArtisticRoomStageScene";
-import { ThemeAwareRoomTypeGlyph } from "@/components/icons/ThemeIcons";
 
 import { getArtworkSourceUrl } from "@/components/bottom-player/artwork-colors";
 
@@ -86,7 +85,6 @@ export const RoomDirectoryCard = memo(function RoomDirectoryCard({
   onPrewarm
 }: RoomDirectoryCardProps) {
   const room = directoryItem.room;
-  const theme = roomCardThemes[room.roomType];
   const nowPlaying = room.directoryNowPlaying;
   const baseStyle = roomCardStaticStyles[room.roomType];
   const cardStyle: RoomCardStyle = shellTransitionName
@@ -137,7 +135,6 @@ export const RoomDirectoryCard = memo(function RoomDirectoryCard({
         <RoomStageVisualContent
           prioritizeArtwork={prioritizeArtwork}
           room={room}
-          themeLabel={theme.label}
         />
       </section>
 
@@ -175,24 +172,16 @@ export const RoomDirectoryCard = memo(function RoomDirectoryCard({
 
 function RoomStageVisualContent({
   prioritizeArtwork = false,
-  room,
-  themeLabel
+  room
 }: {
   prioritizeArtwork?: boolean;
   room: RoomDirectoryItem["room"];
-  themeLabel: string;
 }) {
   const nowPlaying = room.directoryNowPlaying;
   return (
     <>
-      {/* Seamless Badges Over Cover: Room Type (Left) & Online Count (Right) adapted across all themes via Radix tokens */}
-      <div className="pointer-events-none absolute top-2 left-2.5 right-2.5 z-20 flex items-center justify-between gap-2">
-        <span className="room-card-stage-badge inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium shadow-xs">
-          <span className="room-card-stage-badge-icon">
-            <ThemeAwareRoomTypeGlyph roomType={room.roomType} />
-          </span>
-          {themeLabel}
-        </span>
+      {/* Seamless Online Count Badge Over Cover */}
+      <div className="pointer-events-none absolute top-2 left-2.5 right-2.5 z-20 flex items-center justify-end gap-2">
         <span className="room-card-stage-badge inline-flex shrink-0 items-center gap-1.5 px-2 py-0.5 text-xs font-mono tabular-nums shadow-xs">
           <span aria-hidden="true" className="room-card-online-dot h-1.5 w-1.5 rounded-full" />
           {room.directoryOnlineMemberCount} 人在线

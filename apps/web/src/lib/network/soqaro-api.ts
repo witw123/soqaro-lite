@@ -1,64 +1,64 @@
-import type {
-  AlistListResponse,
-  AlistTestResponse,
-  AuthSession,
-  BilibiliSearchResponse,
-  BilibiliTrackCandidate,
-  BilibiliVideoDetail,
-  IceConfigResponse,
-  NeteaseAccountStatus,
-  NeteaseQrStartResponse,
-  NeteaseQrStatusResponse,
-  NeteaseSearchResponse,
-  NeteaseTrackCandidate,
-  Provider,
-  ProviderAlbumListResponse,
-  ProviderAlbumDetail,
-  ProviderAlbumFavorite,
-  ProviderArtistFavorite,
-  ProviderArtistSummary,
-  ProviderAudioResolveResponse,
-  ProviderLyrics,
-  ProviderLibrarySnapshot,
-  ProviderPlaylistDetail,
-  ProviderPlaylistListResponse,
-  ProviderSearchSuggestionListResponse,
-  ProviderTrackCandidate,
-  ProviderTrackFavorite,
-  QqMusicAccountStatus,
-  QqMusicQrStartResponse,
-  QqMusicQrStatusResponse,
-  QqMusicSearchResponse,
-  QqMusicTrackCandidate,
-  PlaybackMode,
-  PlaybackSnapshot,
-  Playlist,
-  RoomChatHistoryResponse,
-  RoomDirectoryItem,
-  RoomJoinResponse,
-  RoomMemberPermissions,
-  RoomSnapshot,
-  RoomRequest,
-  RoomType,
-  PersonalizationFeedback,
-  PersonalizationExclusion,
-  PersonalizationProfileResponse,
-  PersonalizationRecommendationsQuery,
-  PersonalizationRecommendationsResponse,
-  PersonalizationTrack,
-  TrackRadioQuery,
-  ColdStartTasteInput,
-  RecordPersonalizationEvent,
-  RoomSyncResponse,
-  PrepareTrackAssetRequest,
-  ReportTrackAssetUnavailableRequest,
-  SystemAnnouncement,
-  TrackMeta,
-  UpdateRoomRequest
+import {
+  errorCodes,
+  type AlistListResponse,
+  type AlistTestResponse,
+  type AuthSession,
+  type BilibiliSearchResponse,
+  type BilibiliTrackCandidate,
+  type BilibiliVideoDetail,
+  type ErrorCode,
+  type NeteaseAccountStatus,
+  type NeteaseQrStartResponse,
+  type NeteaseQrStatusResponse,
+  type NeteaseSearchResponse,
+  type NeteaseTrackCandidate,
+  type Provider,
+  type ProviderAlbumListResponse,
+  type ProviderAlbumDetail,
+  type ProviderAlbumFavorite,
+  type ProviderArtistFavorite,
+  type ProviderArtistSummary,
+  type ProviderAudioResolveResponse,
+  type ProviderLyrics,
+  type ProviderLibrarySnapshot,
+  type ProviderPlaylistDetail,
+  type ProviderPlaylistListResponse,
+  type ProviderSearchSuggestionListResponse,
+  type ProviderTrackCandidate,
+  type ProviderTrackFavorite,
+  type QqMusicAccountStatus,
+  type QqMusicQrStartResponse,
+  type QqMusicQrStatusResponse,
+  type QqMusicSearchResponse,
+  type QqMusicTrackCandidate,
+  type PlaybackMode,
+  type PlaybackSnapshot,
+  type Playlist,
+  type RoomChatHistoryResponse,
+  type RoomDirectoryItem,
+  type RoomJoinResponse,
+  type RoomMemberPermissions,
+  type RoomSnapshot,
+  type RoomRequest,
+  type RoomType,
+  type PersonalizationFeedback,
+  type PersonalizationExclusion,
+  type PersonalizationProfileResponse,
+  type PersonalizationRecommendationsQuery,
+  type PersonalizationRecommendationsResponse,
+  type PersonalizationTrack,
+  type TrackRadioQuery,
+  type ColdStartTasteInput,
+  type RecordPersonalizationEvent,
+  type RoomSyncResponse,
+  type SystemAnnouncement,
+  type TrackMeta,
+  type UpdateRoomRequest
 } from "@soqaro/shared";
 import { apiBaseUrl } from "./api-client";
+import { invokeTauri, isTauriRuntime } from "@/lib/desktop/tauri";
 import {
-  downloadDirectTrack,
+  SoqaroApiError,
   notifyPlaylistsChanged,
   request,
   requestBlob,
@@ -72,10 +72,6 @@ import {
 export * from "./soqaro-api.base";
 
 export type ProviderAudioQuality = "standard" | "high" | "exhigh" | "lossless" | "hires";
-
-// ============ netease / qqmusic 同构端点的共享实现 ============
-// 两个平台的 search/suggestions/lyrics/resolve/download 路径与参数完全同构,
-// 差异只有 provider 名与响应类型;URL 构造收敛到这一处,方法保持可 grep 的薄包装。
 
 type QualityProvider = "netease" | "qqmusic";
 
@@ -117,34 +113,6 @@ async function resolveQualityProviderAudio(
   );
 }
 
-async function downloadQualityProviderTrack(
-  provider: QualityProvider,
-  trackId: string,
-  quality: ProviderAudioQuality,
-  signal?: AbortSignal,
-  onProgress?: (loaded: number, total: number | null) => void
-) {
-  const headers: Record<string, string> = {
-    "User-Agent":
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-  };
-  if (provider === "qqmusic") {
-    headers.Referer = "https://y.qq.com/";
-  }
-  return downloadDirectTrack({
-    resolve: () => resolveQualityProviderAudio(provider, trackId, quality, signal),
-    fallback: () =>
-      requestBlob(
-        `${providerTrackPath(provider, trackId)}/audio?quality=${encodeURIComponent(quality)}`,
-        { signal },
-        onProgress
-      ),
-    headers,
-    signal,
-    onProgress
-  });
-}
-
 export const soqaroApi = {
   getAuthConfig: () => request<AuthConfig>("/v1/auth/config"),
   register: (
@@ -153,15 +121,23 @@ export const soqaroApi = {
     nickname: string,
     turnstileToken?: string
   ) =>
-    request<AuthSession>("/v1/auth/register", {
-      method: "POST",
-      body: JSON.stringify({ username, password, nickname, turnstileToken })
-    }, { notifyAuthExpired: false }),
+    request<AuthSession>(
+      "/v1/auth/register",
+      {
+        method: "POST",
+        body: JSON.stringify({ username, password, nickname, turnstileToken })
+      },
+      { notifyAuthExpired: false }
+    ),
   login: (username: string, password: string, turnstileToken?: string) =>
-    request<AuthSession>("/v1/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ username, password, turnstileToken })
-    }, { notifyAuthExpired: false }),
+    request<AuthSession>(
+      "/v1/auth/login",
+      {
+        method: "POST",
+        body: JSON.stringify({ username, password, turnstileToken })
+      },
+      { notifyAuthExpired: false }
+    ),
   logout: () =>
     request<{ ok: boolean }>("/v1/auth/logout", {
       method: "POST"
@@ -180,15 +156,25 @@ export const soqaroApi = {
     if (input.provider) params.set("provider", input.provider);
     if (input.currentTrackKey) params.set("currentTrackKey", input.currentTrackKey);
     if (input.query) params.set("query", input.query);
-    if (input.excludedTrackKeys?.length) params.set("excludedTrackKeys", input.excludedTrackKeys.join(","));
-    return request<PersonalizationRecommendationsResponse>(`/v1/personalization/recommendations?${params.toString()}`);
+    if (input.excludedTrackKeys?.length) {
+      params.set("excludedTrackKeys", input.excludedTrackKeys.join(","));
+    }
+    return request<PersonalizationRecommendationsResponse>(
+      `/v1/personalization/recommendations?${params.toString()}`
+    );
   },
   recordPersonalizationFeedback: (input: PersonalizationFeedback) =>
-    request<{ ok: boolean }>("/v1/personalization/feedback", { method: "POST", body: JSON.stringify(input) }),
+    request<{ ok: boolean }>("/v1/personalization/feedback", {
+      method: "POST",
+      body: JSON.stringify(input)
+    }),
   listPersonalizationExclusions: (signal?: AbortSignal) =>
     request<PersonalizationExclusion[]>("/v1/personalization/exclusions", { signal }),
   removePersonalizationExclusion: (kind: "track" | "artist", key: string) =>
-    request<{ ok: boolean }>(`/v1/personalization/exclusions/${kind}/${encodeURIComponent(key)}`, { method: "DELETE" }),
+    request<{ ok: boolean }>(
+      `/v1/personalization/exclusions/${kind}/${encodeURIComponent(key)}`,
+      { method: "DELETE" }
+    ),
   getTrackRadio: (input: TrackRadioQuery) =>
     request<PersonalizationTrack[]>("/v1/personalization/radio", {
       method: "POST",
@@ -231,8 +217,7 @@ export const soqaroApi = {
       method: "POST",
       body: password ? JSON.stringify({ password }) : undefined
     }),
-  getRoom: (roomId: string) =>
-    request<RoomSnapshot>(`/v1/rooms/${roomId}`),
+  getRoom: (roomId: string) => request<RoomSnapshot>(`/v1/rooms/${roomId}`),
   listRoomChatHistory: (roomId: string, before?: string) =>
     request<RoomChatHistoryResponse>(
       `/v1/rooms/${roomId}/chat${before ? `?before=${encodeURIComponent(before)}` : ""}`
@@ -251,17 +236,29 @@ export const soqaroApi = {
       body: JSON.stringify(input)
     }),
   listRoomRequests: (roomId: string) => request<RoomRequest[]>(`/v1/rooms/${roomId}/requests`),
-  createRoomRequest: (roomId: string, input: Omit<RoomRequest, "id" | "roomId" | "requesterId" | "requesterName" | "status" | "createdAt">) =>
+  createRoomRequest: (
+    roomId: string,
+    input: Omit<
+      RoomRequest,
+      "id" | "roomId" | "requesterId" | "requesterName" | "status" | "createdAt"
+    >
+  ) =>
     request<RoomRequest>(`/v1/rooms/${roomId}/requests`, {
       method: "POST",
       body: JSON.stringify(input)
     }),
   approveRoomRequest: (roomId: string, requestId: string) =>
-    request<RoomRequest>(`/v1/rooms/${roomId}/requests/${requestId}/approve`, { method: "POST" }),
+    request<RoomRequest>(`/v1/rooms/${roomId}/requests/${requestId}/approve`, {
+      method: "POST"
+    }),
   rejectRoomRequest: (roomId: string, requestId: string) =>
-    request<RoomRequest>(`/v1/rooms/${roomId}/requests/${requestId}/reject`, { method: "POST" }),
+    request<RoomRequest>(`/v1/rooms/${roomId}/requests/${requestId}/reject`, {
+      method: "POST"
+    }),
   getRoomReactionCounts: (roomId: string, trackId?: string | null) =>
-    request<{ like: number; applause: number; fire?: number; sparkle?: number }>(`/v1/rooms/${roomId}/reactions${trackId ? `?trackId=${encodeURIComponent(trackId)}` : ""}`),
+    request<{ like: number; applause: number; fire?: number; sparkle?: number }>(
+      `/v1/rooms/${roomId}/reactions${trackId ? `?trackId=${encodeURIComponent(trackId)}` : ""}`
+    ),
   updateRoomMemberPermissions: (
     roomId: string,
     memberId: string,
@@ -293,25 +290,18 @@ export const soqaroApi = {
       method: "POST",
       body: JSON.stringify(payload)
     }),
-  prepareTrackAsset: (roomId: string, trackId: string, payload: PrepareTrackAssetRequest) =>
-    request<TrackMeta>(`/v1/rooms/${roomId}/tracks/${trackId}/asset`, {
-      method: "POST",
-      body: JSON.stringify(payload)
-    }),
-  reportTrackAssetUnavailable: (roomId: string, trackId: string, payload: ReportTrackAssetUnavailableRequest) =>
-    request<{ ok: boolean; trackId: string; reason: string }>(`/v1/rooms/${roomId}/tracks/${trackId}/asset/unavailable`, {
-      method: "POST",
-      body: JSON.stringify(payload)
-    }),
   deleteTrack: (roomId: string, trackId: string) =>
     request<{ ok: boolean }>(`/v1/rooms/${roomId}/tracks/${trackId}`, {
       method: "DELETE"
     }),
   deleteTracks: (roomId: string, payload: { trackIds: string[] }) =>
-    request<{ ok: boolean; deletedTrackIds: string[] }>(`/v1/rooms/${roomId}/tracks/batch-delete`, {
-      method: "POST",
-      body: JSON.stringify(payload)
-    }),
+    request<{ ok: boolean; deletedTrackIds: string[] }>(
+      `/v1/rooms/${roomId}/tracks/batch-delete`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload)
+      }
+    ),
   reorderTracks: (roomId: string, payload: { trackIds: string[] }) =>
     request<TrackMeta[]>(`/v1/rooms/${roomId}/tracks/reorder`, {
       method: "PATCH",
@@ -333,10 +323,13 @@ export const soqaroApi = {
       body: JSON.stringify(payload)
     }),
   insertRadioAutopilotNextTrack: (roomId: string, payload: { trackId: string }) =>
-    request<RadioAutopilotNextTrackMutationResponse>(`/v1/rooms/${roomId}/radio-autopilot/next`, {
-      method: "POST",
-      body: JSON.stringify(payload)
-    }),
+    request<RadioAutopilotNextTrackMutationResponse>(
+      `/v1/rooms/${roomId}/radio-autopilot/next`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload)
+      }
+    ),
   reorderQueue: (roomId: string, payload: { queueItemIds: string[] }) =>
     request<QueueMutationResponse>(`/v1/rooms/${roomId}/queue/reorder`, {
       method: "PATCH",
@@ -359,13 +352,11 @@ export const soqaroApi = {
   updatePlayback: (
     roomId: string,
     payload: {
-      action: "play" | "pause" | "seek" | "next" | "prev" | "gapless-next" | "set-mode";
+      action: "play" | "pause" | "seek" | "next" | "prev" | "set-mode";
       trackId?: string;
       queueItemId?: string;
-      playbackAssetId?: string;
       positionMs?: number;
       playbackMode?: PlaybackMode;
-      actorPeerId?: string;
       expectedVersion: number;
     }
   ) =>
@@ -373,9 +364,7 @@ export const soqaroApi = {
       method: "PATCH",
       body: JSON.stringify(payload)
     }),
-  getIceConfig: () => request<IceConfigResponse>("/v1/realtime/ice-config"),
-  getNeteaseAccount: () =>
-    request<NeteaseAccountStatus>("/v1/providers/netease/account"),
+  getNeteaseAccount: () => request<NeteaseAccountStatus>("/v1/providers/netease/account"),
   startNeteaseQrLogin: () =>
     request<NeteaseQrStartResponse>("/v1/providers/netease/account/qr/start", {
       method: "POST"
@@ -399,13 +388,17 @@ export const soqaroApi = {
   getNeteaseLyrics: (trackId: string) => getProviderLyrics("netease", trackId),
   getNeteaseLibrary: () => request<ProviderLibrarySnapshot>("/v1/providers/netease/library"),
   listNeteaseRelatedPlaylists: (trackId: string) =>
-    request<ProviderPlaylistListResponse>(`/v1/providers/netease/tracks/${encodeURIComponent(trackId)}/related-playlists`),
+    request<ProviderPlaylistListResponse>(
+      `/v1/providers/netease/tracks/${encodeURIComponent(trackId)}/related-playlists`
+    ),
   listNeteasePlaylists: (options?: { limit?: number; offset?: number }) => {
     const params = new URLSearchParams({
       limit: String(options?.limit ?? 30),
       offset: String(options?.offset ?? 0)
     });
-    return request<ProviderPlaylistListResponse>(`/v1/providers/netease/playlists?${params.toString()}`);
+    return request<ProviderPlaylistListResponse>(
+      `/v1/providers/netease/playlists?${params.toString()}`
+    );
   },
   searchNeteasePlaylists: (keywords: string, options?: { limit?: number; offset?: number }) => {
     const params = new URLSearchParams({
@@ -413,7 +406,9 @@ export const soqaroApi = {
       limit: String(options?.limit ?? 20),
       offset: String(options?.offset ?? 0)
     });
-    return request<ProviderPlaylistListResponse>(`/v1/providers/netease/search/playlists?${params.toString()}`);
+    return request<ProviderPlaylistListResponse>(
+      `/v1/providers/netease/search/playlists?${params.toString()}`
+    );
   },
   searchNeteaseAlbums: (keywords: string, options?: { limit?: number; offset?: number }) => {
     const params = new URLSearchParams({
@@ -421,10 +416,14 @@ export const soqaroApi = {
       limit: String(options?.limit ?? 20),
       offset: String(options?.offset ?? 0)
     });
-    return request<ProviderAlbumListResponse>(`/v1/providers/netease/search/albums?${params.toString()}`);
+    return request<ProviderAlbumListResponse>(
+      `/v1/providers/netease/search/albums?${params.toString()}`
+    );
   },
   getNeteasePlaylist: (playlistId: string) =>
-    request<ProviderPlaylistDetail>(`/v1/providers/netease/playlists/${encodeURIComponent(playlistId)}`),
+    request<ProviderPlaylistDetail>(
+      `/v1/providers/netease/playlists/${encodeURIComponent(playlistId)}`
+    ),
   getNeteaseAlbum: (albumId: string) =>
     request<ProviderAlbumDetail>(`/v1/providers/netease/albums/${encodeURIComponent(albumId)}`),
   resolveNeteaseAudio: (
@@ -432,16 +431,19 @@ export const soqaroApi = {
     quality: ProviderAudioQuality = "exhigh",
     signal?: AbortSignal
   ) => resolveQualityProviderAudio("netease", trackId, quality, signal),
-  downloadNeteaseTrack: (
-    trackId: string,
-    quality: ProviderAudioQuality = "exhigh",
-    signal?: AbortSignal,
-    onProgress?: (loaded: number, total: number | null) => void
-  ) => downloadQualityProviderTrack("netease", trackId, quality, signal, onProgress),
   getQqMusicAccount: () => request<QqMusicAccountStatus>("/v1/providers/qqmusic/account"),
-  startQqMusicQrLogin: () => request<QqMusicQrStartResponse>("/v1/providers/qqmusic/account/qr/start", { method: "POST" }),
-  getQqMusicQrStatus: (attemptId: string) => request<QqMusicQrStatusResponse>(`/v1/providers/qqmusic/account/qr/${encodeURIComponent(attemptId)}/status`),
-  disconnectQqMusicAccount: () => request<{ ok: boolean }>("/v1/providers/qqmusic/account", { method: "DELETE" }),
+  startQqMusicQrLogin: () =>
+    request<QqMusicQrStartResponse>("/v1/providers/qqmusic/account/qr/start", {
+      method: "POST"
+    }),
+  getQqMusicQrStatus: (attemptId: string) =>
+    request<QqMusicQrStatusResponse>(
+      `/v1/providers/qqmusic/account/qr/${encodeURIComponent(attemptId)}/status`
+    ),
+  disconnectQqMusicAccount: () =>
+    request<{ ok: boolean }>("/v1/providers/qqmusic/account", {
+      method: "DELETE"
+    }),
   searchQqMusicTracks: (keywords: string, options?: { limit?: number; offset?: number }) =>
     searchProviderTracks<QqMusicSearchResponse>("qqmusic", keywords, options),
   searchQqMusicSuggestions: (keywords: string) =>
@@ -454,7 +456,9 @@ export const soqaroApi = {
       limit: String(options?.limit ?? 20),
       offset: String(options?.offset ?? 0)
     });
-    return request<ProviderPlaylistListResponse>(`/v1/providers/qqmusic/search/playlists?${params.toString()}`);
+    return request<ProviderPlaylistListResponse>(
+      `/v1/providers/qqmusic/search/playlists?${params.toString()}`
+    );
   },
   searchQqMusicAlbums: (keywords: string, options?: { limit?: number; offset?: number }) => {
     const params = new URLSearchParams({
@@ -462,24 +466,42 @@ export const soqaroApi = {
       limit: String(options?.limit ?? 20),
       offset: String(options?.offset ?? 0)
     });
-    return request<ProviderAlbumListResponse>(`/v1/providers/qqmusic/search/albums?${params.toString()}`);
+    return request<ProviderAlbumListResponse>(
+      `/v1/providers/qqmusic/search/albums?${params.toString()}`
+    );
   },
-  getQqMusicTrack: (trackId: string) => request<QqMusicTrackCandidate>(`/v1/providers/qqmusic/tracks/${encodeURIComponent(trackId)}`),
+  getQqMusicTrack: (trackId: string) =>
+    request<QqMusicTrackCandidate>(`/v1/providers/qqmusic/tracks/${encodeURIComponent(trackId)}`),
   getQqMusicLyrics: (trackId: string) => getProviderLyrics("qqmusic", trackId),
   getQqMusicLibrary: () => request<ProviderLibrarySnapshot>("/v1/providers/qqmusic/library"),
   listQqMusicRelatedPlaylists: (trackId: string) =>
-    request<ProviderPlaylistListResponse>(`/v1/providers/qqmusic/tracks/${encodeURIComponent(trackId)}/related-playlists`),
+    request<ProviderPlaylistListResponse>(
+      `/v1/providers/qqmusic/tracks/${encodeURIComponent(trackId)}/related-playlists`
+    ),
   listQqMusicPlaylists: (options?: { limit?: number; offset?: number }) => {
     const params = new URLSearchParams({
       limit: String(options?.limit ?? 30),
       offset: String(options?.offset ?? 0)
     });
-    return request<ProviderPlaylistListResponse>(`/v1/providers/qqmusic/playlists?${params.toString()}`);
+    return request<ProviderPlaylistListResponse>(
+      `/v1/providers/qqmusic/playlists?${params.toString()}`
+    );
   },
   getQqMusicPlaylist: (playlistId: string) =>
-    request<ProviderPlaylistDetail>(`/v1/providers/qqmusic/playlists/${encodeURIComponent(playlistId)}`),
+    request<ProviderPlaylistDetail>(
+      `/v1/providers/qqmusic/playlists/${encodeURIComponent(playlistId)}`
+    ),
   getQqMusicAlbum: (albumId: string) =>
     request<ProviderAlbumDetail>(`/v1/providers/qqmusic/albums/${encodeURIComponent(albumId)}`),
+  resolveQqMusicAudio: (
+    trackId: string,
+    quality: ProviderAudioQuality = "exhigh",
+    signal?: AbortSignal
+  ) => resolveQualityProviderAudio("qqmusic", trackId, quality, signal),
+  downloadQqMusicArtwork: (artworkUrl: string, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ url: artworkUrl });
+    return requestBlob(`/v1/providers/qqmusic/artwork?${params.toString()}`, { signal });
+  },
   listFavoriteAlbums: () => request<ProviderAlbumFavorite[]>("/v1/favorites/albums"),
   saveFavoriteAlbum: (album: Omit<ProviderAlbumFavorite, "id" | "createdAt" | "updatedAt">) =>
     request<ProviderAlbumFavorite>("/v1/favorites/albums", {
@@ -491,7 +513,8 @@ export const soqaroApi = {
       `/v1/favorites/albums/${provider}/${encodeURIComponent(providerAlbumId)}`,
       { method: "DELETE" }
     ),
-  listFavoriteTracks: (signal?: AbortSignal) => request<ProviderTrackFavorite[]>("/v1/favorites/tracks", { signal }),
+  listFavoriteTracks: (signal?: AbortSignal) =>
+    request<ProviderTrackFavorite[]>("/v1/favorites/tracks", { signal }),
   saveFavoriteTrack: (track: ProviderTrackCandidate) =>
     request<ProviderTrackFavorite>("/v1/favorites/tracks", {
       method: "PUT",
@@ -513,23 +536,7 @@ export const soqaroApi = {
       `/v1/favorites/artists/${provider}/${encodeURIComponent(providerArtistId)}`,
       { method: "DELETE" }
     ),
-  resolveQqMusicAudio: (
-    trackId: string,
-    quality: ProviderAudioQuality = "exhigh",
-    signal?: AbortSignal
-  ) => resolveQualityProviderAudio("qqmusic", trackId, quality, signal),
-  downloadQqMusicTrack: (
-    trackId: string,
-    quality: ProviderAudioQuality = "exhigh",
-    signal?: AbortSignal,
-    onProgress?: (loaded: number, total: number | null) => void
-  ) => downloadQualityProviderTrack("qqmusic", trackId, quality, signal, onProgress),
-  downloadQqMusicArtwork: (artworkUrl: string, signal?: AbortSignal) => {
-    const params = new URLSearchParams({ url: artworkUrl });
-    return requestBlob(`/v1/providers/qqmusic/artwork?${params.toString()}`, { signal });
-  },
-  listMyPlaylists: (signal?: AbortSignal) =>
-    request<Playlist[]>("/v1/playlists", { signal }),
+  listMyPlaylists: (signal?: AbortSignal) => request<Playlist[]>("/v1/playlists", { signal }),
   createPlaylist: (payload: {
     title: string;
     description?: string | null;
@@ -587,7 +594,10 @@ export const soqaroApi = {
       notifyPlaylistsChanged();
       return playlist;
     }),
-  searchBilibiliTracks: (keywords: string, options?: { page?: number; pageSize?: number; tid?: number }) => {
+  searchBilibiliTracks: (
+    keywords: string,
+    options?: { page?: number; pageSize?: number; tid?: number }
+  ) => {
     const params = new URLSearchParams({
       keyword: keywords,
       page: String(options?.page ?? 1),
@@ -628,35 +638,65 @@ export const soqaroApi = {
     });
   },
   getBilibiliRanking: (subType = "3", signal?: AbortSignal) =>
-    request<BilibiliTrackCandidate[]>(`/v1/providers/bilibili/ranking?subType=${encodeURIComponent(subType)}`, { signal }),
-  getBilibiliAudioStreamUrl: (trackId: string) =>
-    `${apiBaseUrl}/v1/providers/bilibili/tracks/${encodeURIComponent(trackId)}/audio`,
-  resolveBilibiliAudio: (trackId: string, signal?: AbortSignal) =>
-    request<{ url: string; urls: string[]; mimeType: string; fileType: string; bvid: string; cid: number }>(
-      `/v1/providers/bilibili/tracks/${encodeURIComponent(trackId)}/audio-url`,
+    request<BilibiliTrackCandidate[]>(
+      `/v1/providers/bilibili/ranking?subType=${encodeURIComponent(subType)}`,
       { signal }
     ),
-  downloadBilibiliTrack: (
+  getBilibiliAudioStreamUrl: (
     trackId: string,
-    signal?: AbortSignal,
-    onProgress?: (loaded: number, total: number | null) => void
+    quality?: ProviderAudioQuality,
+    options?: { refresh?: boolean }
   ) => {
-    return downloadDirectTrack({
-      resolve: () => soqaroApi.resolveBilibiliAudio(trackId, signal),
-      fallback: () =>
-        requestBlob(
-          `/v1/providers/bilibili/tracks/${encodeURIComponent(trackId)}/audio`,
-          { signal },
-          onProgress
-        ),
-      headers: {
-        Referer: "https://www.bilibili.com/",
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-      },
-      signal,
-      onProgress
-    });
+    const base = `${apiBaseUrl}/v1/providers/bilibili/tracks/${encodeURIComponent(trackId)}/audio`;
+    const params = new URLSearchParams();
+    if (quality) params.set("quality", quality);
+    if (options?.refresh) params.set("refresh", "1");
+    const qs = params.toString();
+    return qs ? `${base}?${qs}` : base;
+  },
+  resolveBilibiliAudio: (
+    trackId: string,
+    options?: { quality?: ProviderAudioQuality; refresh?: boolean; signal?: AbortSignal }
+  ) => {
+    const params = new URLSearchParams();
+    if (options?.quality) params.set("quality", options.quality);
+    if (options?.refresh) params.set("refresh", "1");
+    const qs = params.toString();
+    return request<{
+      url: string;
+      urls: string[];
+      mimeType: string;
+      fileType: string;
+      bvid: string;
+      cid: number;
+      audioId?: number | null;
+      muxedPreview?: boolean;
+    }>(
+      `/v1/providers/bilibili/tracks/${encodeURIComponent(trackId)}/audio-url${qs ? `?${qs}` : ""}`,
+      { signal: options?.signal }
+    );
+  },
+  resolveRoomTrackUpstream: (
+    roomId: string,
+    trackId: string,
+    options?: { quality?: ProviderAudioQuality; refresh?: boolean; signal?: AbortSignal }
+  ) => {
+    const params = new URLSearchParams();
+    if (options?.quality) params.set("quality", options.quality);
+    if (options?.refresh) params.set("refresh", "1");
+    const qs = params.toString();
+    return request<{
+      provider: "bilibili" | "netease" | "qqmusic";
+      providerTrackId: string;
+      url: string;
+      mimeType: string;
+      requiresReferer: boolean;
+      proxyStreamUrl: string | null;
+      resolvedAt: string;
+    }>(
+      `/v1/rooms/${encodeURIComponent(roomId)}/tracks/${encodeURIComponent(trackId)}/upstream${qs ? `?${qs}` : ""}`,
+      { signal: options?.signal }
+    );
   },
   testAlistConnection: (config: { url: string; mountPath: string; token?: string }) =>
     request<AlistTestResponse>("/v1/storage/alist/test", {
@@ -681,7 +721,238 @@ export const soqaroApi = {
       body: JSON.stringify(payload)
     }),
   getAlistStreamUrl: (rawUrl: string) =>
-    `/v1/storage/alist/stream?url=${encodeURIComponent(rawUrl)}`,
+    `${apiBaseUrl}/v1/storage/alist/stream?url=${encodeURIComponent(rawUrl)}`,
   getActiveAnnouncements: (signal?: AbortSignal) =>
     request<{ data: SystemAnnouncement[] }>("/v1/announcements/active", { signal })
+};
+
+export type ResolvedTrackAudioSource = {
+  url: string;
+  /** True only when loading from a Soqaro API proxy route that requires session credentials. */
+  useCredentials: boolean;
+  mimeType?: string | null;
+};
+
+export function applyAudioSource(
+  audio: HTMLAudioElement,
+  source: ResolvedTrackAudioSource
+) {
+  if (source.useCredentials) {
+    audio.crossOrigin = "use-credentials";
+  } else {
+    audio.removeAttribute("crossorigin");
+    audio.crossOrigin = null;
+  }
+  audio.src = source.url;
+}
+
+export function hasPlayableTrackSource(
+  track: Pick<TrackMeta, "sourceType" | "sourceRef"> | null | undefined
+): boolean {
+  const refId = track?.sourceRef?.trackId?.trim();
+  if (!track || !refId) {
+    return false;
+  }
+
+  switch (track.sourceType) {
+    case "netease":
+    case "qqmusic":
+    case "bilibili":
+      return true;
+    case "alist":
+      return /^https?:\/\//i.test(refId) || refId.startsWith("/v1/storage/alist/stream");
+    default:
+      return false;
+  }
+}
+
+type PreparedDesktopBilibiliAudio = {
+  streamUrl: string;
+  audioId: number | null;
+  mimeType: string;
+  muxedPreview: boolean;
+  cid: number;
+};
+
+export function parseBilibiliTrackRef(trackId: string): { bvid: string; cid?: number } | null {
+  const trimmed = trackId.trim();
+  if (!trimmed) return null;
+  const colonIdx = trimmed.indexOf(":");
+  const bvid = (colonIdx > 0 ? trimmed.slice(0, colonIdx) : trimmed).trim();
+  if (!bvid) return null;
+  if (colonIdx > 0) {
+    const rawCid = trimmed.slice(colonIdx + 1).trim();
+    const parsedCid = /^\d+$/.test(rawCid) ? Number(rawCid) : Number.NaN;
+    if (Number.isSafeInteger(parsedCid) && parsedCid > 0) {
+      return { bvid, cid: parsedCid };
+    }
+  }
+  return { bvid };
+}
+
+const PROVIDER_AUTH_FALLBACK_CODES = new Set<ErrorCode>([
+  errorCodes.neteaseAccountRequired,
+  errorCodes.neteaseAuthExpired,
+  errorCodes.qqMusicAccountRequired,
+  errorCodes.qqMusicAuthExpired
+]);
+
+function isNativeAndroidBilibiliDirectRuntime(): boolean {
+  return typeof navigator !== "undefined" && /SoqaroLiteNative\//i.test(navigator.userAgent);
+}
+
+export async function resolveTrackDirectPlaybackSource(
+  track: (Pick<TrackMeta, "sourceType" | "sourceRef"> & { id?: string }) | null | undefined,
+  quality: ProviderAudioQuality = "exhigh",
+  signal?: AbortSignal,
+  options?: { roomId?: string | null; refresh?: boolean }
+): Promise<ResolvedTrackAudioSource | null> {
+  const refId = track?.sourceRef?.trackId?.trim();
+  if (!track || !refId) {
+    return null;
+  }
+
+  switch (track.sourceType) {
+    case "netease": {
+      try {
+        const resolved = await soqaroApi.resolveNeteaseAudio(refId, quality, signal);
+        return {
+          url: resolved.url,
+          useCredentials: false,
+          mimeType: resolved.mimeType
+        };
+      } catch (error) {
+        // In LAN rooms, listeners without their own NetEase login can play using the
+        // host/uploader's resolved upstream CDN URL.
+        if (
+          options?.roomId &&
+          track.id &&
+          error instanceof SoqaroApiError &&
+          error.code &&
+          PROVIDER_AUTH_FALLBACK_CODES.has(error.code)
+        ) {
+          try {
+            const shared = await soqaroApi.resolveRoomTrackUpstream(options.roomId, track.id, {
+              quality,
+              refresh: options.refresh,
+              signal
+            });
+            return {
+              url: shared.url,
+              useCredentials: false,
+              mimeType: shared.mimeType
+            };
+          } catch {
+            // Fall through and surface the original auth error so the user can bind an account.
+          }
+        }
+        throw error;
+      }
+    }
+    case "qqmusic": {
+      try {
+        const resolved = await soqaroApi.resolveQqMusicAudio(refId, quality, signal);
+        return {
+          url: resolved.url,
+          useCredentials: false,
+          mimeType: resolved.mimeType
+        };
+      } catch (error) {
+        if (
+          options?.roomId &&
+          track.id &&
+          error instanceof SoqaroApiError &&
+          error.code &&
+          PROVIDER_AUTH_FALLBACK_CODES.has(error.code)
+        ) {
+          try {
+            const shared = await soqaroApi.resolveRoomTrackUpstream(options.roomId, track.id, {
+              quality,
+              refresh: options.refresh,
+              signal
+            });
+            return {
+              url: shared.url,
+              useCredentials: false,
+              mimeType: shared.mimeType
+            };
+          } catch {
+            // Fall through and surface the original auth error.
+          }
+        }
+        throw error;
+      }
+    }
+    case "bilibili": {
+      // On Tauri desktop, resolve & proxy Bilibili audio directly via the local loopback server
+      // (matching Jmiao11/bili-music) so audio traffic bypasses the Soqaro server completely.
+      if (isTauriRuntime()) {
+        const parsedRef = parseBilibiliTrackRef(refId);
+        if (parsedRef) {
+          const prepared = await invokeTauri<PreparedDesktopBilibiliAudio>(
+            "prepare_bilibili_audio",
+            {
+              bvid: parsedRef.bvid,
+              cid: parsedRef.cid ?? null,
+              quality
+            }
+          );
+          if (signal?.aborted) {
+            throw new DOMException("Aborted", "AbortError");
+          }
+          if (prepared?.streamUrl) {
+            return {
+              url: prepared.streamUrl,
+              useCredentials: false,
+              mimeType: prepared.mimeType || "audio/mp4"
+            };
+          }
+        }
+      }
+      // On Soqaro Lite Android APK, MainActivity intercepts Bilibili CDN requests natively
+      // and injects the required Referer over the device's own Wi-Fi/5G connection.
+      if (isNativeAndroidBilibiliDirectRuntime()) {
+        try {
+          const resolved = await soqaroApi.resolveBilibiliAudio(refId, {
+            quality,
+            refresh: options?.refresh,
+            signal
+          });
+          if (resolved?.url) {
+            return {
+              url: resolved.url,
+              useCredentials: false,
+              mimeType: resolved.mimeType || "audio/mp4"
+            };
+          }
+        } catch (error) {
+          if (signal?.aborted) throw error;
+          // Fall back to the LAN server streaming proxy if direct URL resolution failed.
+        }
+      }
+      // Browser <audio> cannot attach Bilibili's required Referer header directly.
+      return {
+        url: soqaroApi.getBilibiliAudioStreamUrl(refId, quality, { refresh: options?.refresh }),
+        useCredentials: true,
+        mimeType: "audio/mp4"
+      };
+    }
+    case "alist": {
+      if (/^https?:\/\//i.test(refId)) {
+        return {
+          url: refId,
+          useCredentials: false
+        };
+      }
+      if (refId.startsWith("/v1/storage/alist/stream")) {
+        return {
+          url: `${apiBaseUrl}${refId}`,
+          useCredentials: true
+        };
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
 }

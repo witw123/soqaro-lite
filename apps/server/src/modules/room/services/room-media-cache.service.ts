@@ -83,8 +83,8 @@ export class RoomMediaCacheService {
     }
   }
 
-  getCachedUpstream(roomId: string, trackId: string): ResolvedUpstreamTrack | null {
-    const key = `${roomId}:${trackId}`;
+  getCachedUpstream(roomId: string, trackId: string, quality = "default"): ResolvedUpstreamTrack | null {
+    const key = `${roomId}:${trackId}:${quality}`;
     const entry = this.upstreamCache.get(key);
     if (!entry) return null;
     if (Date.now() > entry.expiresAtMs) {
@@ -94,14 +94,28 @@ export class RoomMediaCacheService {
     return entry.data;
   }
 
-  setCachedUpstream(roomId: string, trackId: string, data: ResolvedUpstreamTrack) {
-    const key = `${roomId}:${trackId}`;
+  setCachedUpstream(
+    roomId: string,
+    trackId: string,
+    data: ResolvedUpstreamTrack,
+    quality = "default"
+  ) {
+    const key = `${roomId}:${trackId}:${quality}`;
     this.upstreamCache.set(key, {
       data,
       expiresAtMs: Date.now() + upstreamCacheTtlMs
     });
     const label = providerNames[data.provider] ?? data.provider;
     this.pushEvent(roomId, "info", `已解析上游直链（${label} / ${data.mimeType}）`);
+  }
+
+  invalidateCachedUpstream(roomId: string, trackId: string) {
+    const prefix = `${roomId}:${trackId}:`;
+    for (const key of this.upstreamCache.keys()) {
+      if (key.startsWith(prefix)) {
+        this.upstreamCache.delete(key);
+      }
+    }
   }
 
   recordMemberReport(roomId: string, report: Omit<LiteMemberReport, "updatedAt">) {

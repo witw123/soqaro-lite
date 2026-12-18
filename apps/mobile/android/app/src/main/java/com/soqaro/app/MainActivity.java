@@ -18,6 +18,7 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -42,7 +43,6 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(DesktopLyricsPlugin.class);
         registerPlugin(SystemNotificationPlugin.class);
         registerPlugin(SystemMediaControlsPlugin.class);
-        registerPlugin(LocalStoragePlugin.class);
         registerPlugin(AppUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
 
@@ -71,7 +71,7 @@ public class MainActivity extends BridgeActivity {
             settings.setTextZoom(100);
             String currentUa = settings.getUserAgentString();
             if (currentUa != null && !currentUa.contains("SoqaroLiteNative/")) {
-                settings.setUserAgentString(currentUa + " SoqaroLiteNative/2.1");
+                settings.setUserAgentString(currentUa + " SoqaroLiteNative/2.3");
             }
             bridge.setWebViewClient(new BridgeWebViewClient(bridge) {
                 @Override
@@ -97,6 +97,8 @@ public class MainActivity extends BridgeActivity {
         return lower.endsWith(".bilivideo.com")
             || lower.endsWith(".bilivideo.cn")
             || lower.endsWith(".biliapi.net")
+            || lower.equals("upos-hz-mirrorakam.akamaized.net")
+            || lower.endsWith(".akamaized.net")
             || lower.contains("bilivideo");
     }
 
@@ -104,20 +106,28 @@ public class MainActivity extends BridgeActivity {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(request.getUrl().toString());
+            String method = request.getMethod() != null ? request.getMethod() : "GET";
             conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod(request.getMethod() != null ? request.getMethod() : "GET");
+            conn.setRequestMethod(method);
             conn.setConnectTimeout(10_000);
             conn.setReadTimeout(20_000);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("Referer", BILIBILI_REFERER);
             conn.setRequestProperty("Origin", "https://www.bilibili.com");
             conn.setRequestProperty("User-Agent", DESKTOP_UA);
+            conn.setRequestProperty("Accept-Encoding", "identity");
 
             Map<String, String> reqHeaders = request.getRequestHeaders();
             if (reqHeaders != null) {
                 for (Map.Entry<String, String> entry : reqHeaders.entrySet()) {
                     String key = entry.getKey();
-                    if (key != null && (key.equalsIgnoreCase("Range") || key.equalsIgnoreCase("Accept"))) {
+                    if (
+                        key != null && (
+                            key.equalsIgnoreCase("Range") ||
+                            key.equalsIgnoreCase("If-Range") ||
+                            key.equalsIgnoreCase("Accept")
+                        )
+                    ) {
                         conn.setRequestProperty(key, entry.getValue());
                     }
                 }
@@ -128,15 +138,23 @@ public class MainActivity extends BridgeActivity {
             if (reason == null || reason.isEmpty()) {
                 reason = status == 206 ? "Partial Content" : "OK";
             }
-            InputStream stream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            if (stream == null) {
-                return null;
+            InputStream stream;
+            if ("HEAD".equalsIgnoreCase(method)) {
+                stream = new ByteArrayInputStream(new byte[0]);
+            } else {
+                stream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                if (stream == null) {
+                    return null;
+                }
             }
 
             String rawContentType = conn.getContentType();
             String mimeType = "audio/mp4";
             if (rawContentType != null && !rawContentType.isEmpty()) {
-                mimeType = rawContentType.split(";")[0].trim();
+                String candidate = rawContentType.split(";")[0].trim();
+                if (!candidate.isEmpty() && !"application/octet-stream".equalsIgnoreCase(candidate)) {
+                    mimeType = candidate;
+                }
             }
 
             Map<String, String> responseHeaders = new HashMap<>();
@@ -151,6 +169,7 @@ public class MainActivity extends BridgeActivity {
                         key.equalsIgnoreCase("Content-Length") ||
                         key.equalsIgnoreCase("Accept-Ranges") ||
                         key.equalsIgnoreCase("ETag") ||
+                        key.equalsIgnoreCase("Last-Modified") ||
                         key.equalsIgnoreCase("Cache-Control")
                     ) {
                         responseHeaders.put(key, values.get(0));
@@ -161,6 +180,10 @@ public class MainActivity extends BridgeActivity {
                 responseHeaders.put("Accept-Ranges", "bytes");
             }
             responseHeaders.put("Access-Control-Allow-Origin", "*");
+            responseHeaders.put(
+                "Access-Control-Expose-Headers",
+                "Content-Range, Content-Length, Accept-Ranges, ETag, Last-Modified"
+            );
 
             return new WebResourceResponse(mimeType, null, status, reason, responseHeaders, stream);
         } catch (Exception ignored) {

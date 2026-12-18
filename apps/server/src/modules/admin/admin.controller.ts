@@ -34,7 +34,7 @@ export class AdminController {
   ) {
     response.setHeader("Cache-Control", "no-store");
     const result = await this.admin.login(body, request);
-    const secure = process.env.COOKIE_SECURE === "true";
+    const secure = process.env.NODE_ENV === "production";
     const cookieOptions = {
       sameSite: "strict" as const,
       secure,
@@ -80,6 +80,12 @@ export class AdminController {
   @Get("rooms")
   rooms(@Query() query: { q?: string; limit?: string }) {
     return this.admin.listRooms({ q: query.q, limit: Number(query.limit) || 50 });
+  }
+
+  @UseGuards(AdminGuard)
+  @Patch("rooms/home-order")
+  updateRoomHomeOrder(@Body() body: unknown, @Req() request: AdminRequest) {
+    return this.admin.updateRoomHomeOrder(request.admin!, body, request);
   }
 
   @UseGuards(AdminGuard)
@@ -238,6 +244,26 @@ export class AdminController {
   @Post("system/maintenance")
   runMaintenance(@Req() request: AdminRequest) {
     return this.admin.runSystemMaintenance(request.admin!, request);
+  }
+
+  @UseGuards(AdminGuard)
+  @Get("database/export")
+  async exportDatabase(
+    @Req() request: AdminRequest,
+    @Res({ passthrough: true }) response: Response
+  ) {
+    const backup = await this.admin.exportDatabase(request.admin!, request);
+    const stamp = backup.exportedAt.replace(/[-:]/g, "").replace(/\..+$/, "").replace("T", "-");
+    response.setHeader("Cache-Control", "no-store");
+    response.setHeader("Content-Type", "application/json; charset=utf-8");
+    response.setHeader("Content-Disposition", `attachment; filename="soqaro-backup-${stamp}.json"`);
+    return backup;
+  }
+
+  @UseGuards(AdminGuard)
+  @Post("database/import")
+  importDatabase(@Body() body: unknown, @Req() request: AdminRequest) {
+    return this.admin.importDatabase(request.admin!, body, request);
   }
 
   @UseGuards(AdminGuard)

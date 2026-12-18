@@ -39,8 +39,8 @@ describe("AdminService directories", () => {
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         OR: [
-          { id: { contains: "old-match", mode: "insensitive" } },
-          { joinCode: { contains: "old-match", mode: "insensitive" } }
+          { id: { contains: "old-match" } },
+          { joinCode: { contains: "old-match" } }
         ]
       },
       take: 1
@@ -75,8 +75,8 @@ describe("AdminService directories", () => {
     expect(userFindMany).toHaveBeenCalledWith(expect.objectContaining({
       where: {
         OR: [
-          { username: { contains: "old match", mode: "insensitive" } },
-          { nickname: { contains: "old match", mode: "insensitive" } }
+          { username: { contains: "old match" } },
+          { nickname: { contains: "old match" } }
         ]
       },
       take: 1
@@ -143,7 +143,6 @@ describe("AdminService directories", () => {
           { sourceType: "bilibili" },
           { sourceType: "netease" },
           { sourceType: "qqmusic" },
-          { sourceType: "local_upload" },
           { sourceType: "alist" },
           {}
         ]
@@ -160,12 +159,11 @@ describe("AdminService directories", () => {
 
     const stats = await service.getTrackStats();
     expect(stats).toEqual({
-      totalTracks: 6,
+      totalTracks: 5,
       sourceDistribution: {
         bilibili: 1,
         netease: 1,
         qqmusic: 1,
-        local_upload: 1,
         alist: 1,
         other: 1
       }
@@ -380,5 +378,42 @@ describe("AdminService security hardening", () => {
 
     await expect(service.validateRequest(req)).resolves.toMatchObject({ userId: "admin_1" });
     expect(prisma.adminSession.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("persists deduplicated homeOrder for existing rooms and clears unpinned rooms", async () => {
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const update = jest.fn().mockResolvedValue({});
+    const findMany = jest.fn().mockResolvedValue([{ id: "room_b" }, { id: "room_a" }]);
+    const auditCreate = jest.fn().mockResolvedValue({});
+    const tx = {
+      roomState: { findMany, updateMany, update }
+    };
+    const prisma = {
+      ensureAvailable: jest.fn().mockResolvedValue(true),
+      $transaction: jest.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
+      adminAuditLog: { create: auditCreate }
+    };
+    const service = buildService(prisma, { isAvailable: () => false }, {});
+
+    const result = await service.updateRoomHomeOrder(
+      admin,
+      { orderedRoomIds: ["room_b", "room_missing", "room_a", "room_b"] },
+      fakeReq
+    );
+
+    expect(result).toEqual({ ok: true, orderedRoomIds: ["room_b", "room_a"] });
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { homeOrder: { not: null }, id: { notIn: ["room_b", "room_a"] } },
+      data: { homeOrder: null, updatedAt: expect.any(Date) }
+    });
+    expect(update).toHaveBeenNthCalledWith(1, {
+      where: { id: "room_b" },
+      data: { homeOrder: 0, updatedAt: expect.any(Date) }
+    });
+    expect(update).toHaveBeenNthCalledWith(2, {
+      where: { id: "room_a" },
+      data: { homeOrder: 1, updatedAt: expect.any(Date) }
+    });
+    expect(auditCreate).toHaveBeenCalledTimes(1);
   });
 });

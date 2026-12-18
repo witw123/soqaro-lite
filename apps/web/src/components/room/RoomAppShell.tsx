@@ -9,7 +9,8 @@ import type { useRoomPageRoomActions } from "@/features/room/hooks/use-room-page
 import type { useRoomPageState } from "@/features/room/hooks/use-room-page-state";
 import type { useRoomPlaybackActions } from "@/features/room/hooks/use-room-playback-actions";
 import type { useRoomWorkspaceViewModel } from "@/components/room/hooks/use-room-workspace-view-model";
-import type { RoomPlaybackBarrierClock } from "@/features/playback/room-playback-clock";
+import type { useRoomDirectPlayback } from "@/features/room/hooks/use-room-direct-playback";
+import type { RoomProviderAuthGuardState } from "@/features/room/hooks/use-room-provider-auth-guard";
 import { RoomWorkspaceSection } from "@/components/room/sections/RoomWorkspaceSection";
 import { RoomPlaybackSection } from "@/components/room/sections/RoomPlaybackSection";
 import { RoomOverlaySection } from "@/components/room/sections/RoomOverlaySection";
@@ -26,12 +27,12 @@ type RoomAppShellProps = {
   clipboardActions: ReturnType<typeof useRoomClipboardActions>;
   currentTrack: TrackMeta | null;
   initialRoomId: string | null;
-  isSourceOwner: boolean;
   pageState: ReturnType<typeof useRoomPageState>;
   playbackActions: ReturnType<typeof useRoomPlaybackActions>;
+  directPlayback: ReturnType<typeof useRoomDirectPlayback>;
+  providerAuthGuard: RoomProviderAuthGuardState;
   roomActions: ReturnType<typeof useRoomPageRoomActions>;
   roomSnapshot: RoomSnapshot | null;
-  playbackBarrier?: RoomPlaybackBarrierClock | null;
   isRoomAway: boolean;
   onAwayRoom: () => void;
   onRetryRecovery?: () => void;
@@ -54,12 +55,12 @@ export function RoomAppShell({
   clipboardActions,
   currentTrack,
   initialRoomId,
-  isSourceOwner,
   pageState,
   playbackActions,
+  directPlayback,
+  providerAuthGuard,
   roomActions,
   roomSnapshot,
-  playbackBarrier,
   isRoomAway,
   onAwayRoom,
   onRetryRecovery,
@@ -70,7 +71,6 @@ export function RoomAppShell({
   workspaceViewModel
 }: RoomAppShellProps) {
   const requestRoomSeekRef = useRef<(positionMs: number) => void>(() => undefined);
-  const isMissingOpsAsset = false;
 
   const handleSeekRequestReady = useCallback(
     (requestSeek: ((positionMs: number) => void) | null) => {
@@ -82,9 +82,6 @@ export function RoomAppShell({
   const handleWorkspaceSeek = useCallback((positionMs: number) => {
     requestRoomSeekRef.current(positionMs);
   }, []);
-
-  const handleCloseCachePrompt = useCallback(() => undefined, []);
-  const handleEnableCache = useCallback(() => undefined, []);
 
   return (
     <>
@@ -103,13 +100,10 @@ export function RoomAppShell({
           isRecoveringRoom={pageState.isRecoveringRoom}
           onAwayRoom={onAwayRoom}
           onRetryRecovery={onRetryRecovery}
-          onDiagnosticsVisibilityChange={pageState.setIsDiagnosticsPanelOpen}
-          onFilesSelected={playbackActions.handleFilesSelected}
           onPlayQueueItem={playbackActions.handlePlayQueueItem}
           onPlayTrack={playbackActions.handlePlayTrack}
           onSeek={handleWorkspaceSeek}
           onTabChange={pageState.setActiveDashboardTab}
-          playbackBarrier={playbackBarrier}
           playlists={pageState.playlists}
           roomActions={roomActions}
           roomSnapshot={roomSnapshot}
@@ -126,7 +120,7 @@ export function RoomAppShell({
         audioRef={audioRef}
         canReorderQueue={canReorderQueue}
         currentTrack={currentTrack}
-        isSourceOwner={isSourceOwner}
+        getLocalPlaybackPositionMs={directPlayback.getLocalPlaybackPositionMs}
         onNext={playbackActions.handleNextTrack}
         onPause={roomActions.pauseTrack}
         onPlay={playbackActions.handlePlayTrack}
@@ -141,22 +135,20 @@ export function RoomAppShell({
         onSeekRequestReady={handleSeekRequestReady}
         onSetPlaybackMode={roomActions.setPlaybackMode}
         onVolumeChange={pageState.setVolume}
-        playbackBarrier={playbackBarrier}
         playerResetEpoch={pageState.playerResetEpoch}
         roomSnapshot={roomSnapshot}
       />
 
       <RoomOverlaySection
-        audioBlockedOverlay={pageState.audioBlockedOverlay}
+        activeSession={activeSession}
+        audioBlockedOverlay={directPlayback.autoplayBlocked}
         backgroundOnly={backgroundOnly}
-        currentTrack={currentTrack}
-        isMissingOpsAsset={isMissingOpsAsset}
         isRoomAway={isRoomAway}
-        isSourceOwner={isSourceOwner}
         onAwayRoom={onAwayRoom}
-        onCloseCachePrompt={handleCloseCachePrompt}
-        onEnableCache={handleEnableCache}
+        onRetryPlayback={directPlayback.retryPlayback}
         onUnlockAudio={playbackActions.handleAudioUnlock}
+        providerAuthGuard={providerAuthGuard}
+        streamError={directPlayback.streamError}
       />
     </>
   );
