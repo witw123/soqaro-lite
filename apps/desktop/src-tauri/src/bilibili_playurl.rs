@@ -99,6 +99,17 @@ impl BilibiliPlaybackRuntime {
         })
     }
 
+    pub fn proxy_state(&self) -> BilibiliProxyState {
+        self.proxy_state.clone()
+    }
+
+    pub async fn guest_cookie_and_wbi(&self) -> Result<(String, String), String> {
+        let guest = self.guest_identity(false).await?;
+        let cookie_header = guest.cookie_header();
+        let mixin_key = self.wbi_key(&cookie_header, false).await?;
+        Ok((cookie_header, mixin_key))
+    }
+
     pub async fn prepare_audio(
         &self,
         bvid: &str,

@@ -1,14 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for Soqaro desktop application",
+  "description": "Default capability for Soqaro Lite standalone desktop application",
   "windows": ["main", "lyrics"],
-  "remote": {
-    "urls": [
-      "https://soqaro.witw.top",
-      "https://soqaro.witw.top/*"
-    ]
-  },
   "permissions": [
     "core:default",
     "shell:default",
@@ -20,11 +14,6 @@
     "fs:default",
     "dialog:default",
     "global-shortcut:default",
-    "updater:default",
-    "process:allow-restart",
-    "allow-desktop-lyrics",
-    "allow-app-management",
-    "allow-system-media",
-    "allow-native-download"
+    "process:allow-restart"
   ]
 }

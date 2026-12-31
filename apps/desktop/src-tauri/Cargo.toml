@@ -1,7 +1,7 @@
 [package]
 name = "soqaro-desktop"
-version = "1.0.1"
-description = "Soqaro Desktop Shell"
+version = "3.0.0"
+description = "Soqaro Lite Standalone Music Player"
 authors = ["Soqaro Team"]
 edition = "2021"
 
@@ -19,15 +19,25 @@ tauri-plugin-global-shortcut = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-dialog = "2"
-tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 souvlaki = { version = "0.8", default-features = false, features = ["use_zbus"] }
-reqwest = { version = "0.13", default-features = false, features = ["default-tls", "json", "stream"] }
-axum = "0.8"
-tokio = { version = "1", features = ["net", "rt", "sync", "time"] }
+reqwest = { version = "0.13", default-features = false, features = ["default-tls", "json", "form", "stream", "gzip", "cookies", "multipart"] }
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time", "fs", "io-util"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tower-http = { version = "0.6", features = ["cors", "fs"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+sync-room-server = { path = "../../../crates/sync-room-server" }
 uuid = { version = "1", features = ["v4"] }
 percent-encoding = "2"
 md5 = "0.7"
+sha2 = "0.10"
+hex = "0.4"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+ecb = { version = "0.1", features = ["alloc"] }
+num-bigint = "0.4"
+rand = "0.9"

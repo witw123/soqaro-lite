@@ -95,6 +95,20 @@ impl BilibiliProxyState {
         );
         Ok(token)
     }
+
+    pub async fn lookup_url(&self, token: &str) -> Option<String> {
+        let guard = self.streams.read().await;
+        guard
+            .get(token)
+            .filter(|entry| entry.expires_at > Instant::now())
+            .map(|entry| entry.url.to_string())
+    }
+}
+
+pub fn bilibili_stream_router(state: BilibiliProxyState) -> Router {
+    Router::new()
+        .route("/bilibili/stream/{token}", get(proxy_audio).head(proxy_audio))
+        .with_state(state)
 }
 
 pub fn is_allowed_cdn_host(host: &str) -> bool {
@@ -155,9 +169,7 @@ pub fn start_loopback_proxy(state: BilibiliProxyState) -> Result<u16, String> {
         .map_err(|error| format!("failed to read loopback proxy address: {error}"))?
         .port();
 
-    let app = Router::new()
-        .route("/bilibili/stream/{token}", get(proxy_audio).head(proxy_audio))
-        .with_state(state);
+    let app = bilibili_stream_router(state);
 
     tauri::async_runtime::spawn(async move {
         let listener = match tokio::net::TcpListener::from_std(std_listener) {
