@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        try {
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          var storedScheme = localStorage.getItem("soqaro-color-scheme");
+          if (meta && (storedScheme === "light" || storedScheme === "dark")) {
+            meta.setAttribute("content", storedScheme);
+          }
+          var pref = localStorage.getItem("soqaro-theme") || "system";
+          var resolved = pref;
+          if (pref === "system") {
+            resolved = window.matchMedia("(prefers-color-scheme: light)").matches
+              ? "light"
+              : "dark";
+          }
+          var isLight =
+            resolved === "light" ||
+            resolved === "sage-light" ||
+            resolved === "midnight-light" ||
+            resolved === "paper";
+          document.documentElement.dataset.theme = resolved;
+          document.documentElement.dataset.themeMode = isLight ? "light" : "dark";
+          var uiTheme = localStorage.getItem("soqaro-ui-theme") || "default";
+          document.documentElement.dataset.uiTheme = uiTheme;
+          var params = new URLSearchParams(window.location.search);
+          if (params.get("window") === "desktop-lyrics") {
+            document.documentElement.dataset.lyricsWindow = "true";
+          }
+        } catch (_e) {}
+      })();
+    </script>
+    <title>Soqaro Lite</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
