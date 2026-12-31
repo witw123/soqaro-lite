@@ -3,19 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
   <title>Soqaro Lite</title>
   <style>
     :root {
+      color-scheme: light dark;
       --slate-1: #fcfcfd;
       --slate-2: #f9f9fb;
       --slate-3: #f0f0f3;
       --slate-6: #d9d9e0;
-      --slate-7: #cdced6;
-      --slate-9: #8b8d98;
       --slate-11: #60646c;
       --slate-12: #1c2024;
+      --blue-3: #e6f4fe;
       --blue-9: #0090ff;
       --blue-10: #0588f0;
+      --blue-11: #0d74ce;
       --red-3: #feebec;
       --red-9: #e5484d;
       --red-11: #ce2c31;
@@ -27,12 +29,12 @@
         --slate-2: #18191b;
         --slate-3: #212225;
         --slate-6: #363a3f;
-        --slate-7: #43484e;
-        --slate-9: #696e77;
-        --slate-11: #b0b4ba;
-        --slate-12: #edeef0;
+        --slate-11: #9ba1a6;
+        --slate-12: #ecedee;
+        --blue-3: #13273c;
         --blue-9: #0090ff;
-        --blue-10: #3b9eff;
+        --blue-10: #0588f0;
+        --blue-11: #70b8ff;
         --red-3: #3b1219;
         --red-9: #e5484d;
         --red-11: #ff9592;
@@ -53,7 +55,7 @@
     }
 
     body {
-      padding: calc(env(safe-area-inset-top, 24px) + 32px) 20px calc(env(safe-area-inset-bottom, 20px) + 24px);
+      padding: calc(env(safe-area-inset-top, 24px) + 28px) 20px calc(env(safe-area-inset-bottom, 20px) + 24px);
       display: flex;
       justify-content: center;
       align-items: flex-start;
@@ -61,10 +63,10 @@
 
     .card {
       width: 100%;
-      max-width: 400px;
+      max-width: 420px;
       background: var(--slate-2);
       border: 0.5px solid var(--slate-6);
-      border-radius: 10px;
+      border-radius: 12px;
       padding: 20px;
     }
 
@@ -72,7 +74,6 @@
       margin: 0 0 16px;
       font-size: 18px;
       font-weight: 600;
-      letter-spacing: -0.01em;
     }
 
     label {
@@ -82,42 +83,40 @@
       margin-bottom: 6px;
     }
 
-    input[type="url"], input[type="text"] {
+    input[type="text"] {
       width: 100%;
       height: 40px;
       padding: 0 12px;
-      border-radius: 6px;
+      border-radius: 8px;
       border: 0.5px solid var(--slate-6);
       background: var(--slate-1);
       color: var(--slate-12);
       font-size: 14px;
       outline: none;
-      transition: border-color 180ms ease-out;
+      transition: border-color 250ms ease-out;
     }
 
-    input:focus {
-      border-color: var(--blue-9);
-    }
+    input:focus { border-color: var(--blue-9); }
 
     .btn {
       width: 100%;
       height: 40px;
-      margin-top: 12px;
-      border-radius: 6px;
+      margin-top: 10px;
+      border-radius: 8px;
       border: 0.5px solid var(--blue-9);
       background: var(--blue-9);
       color: #ffffff;
       font-size: 14px;
       font-weight: 500;
       cursor: pointer;
-      transition: background 180ms ease-out;
+      transition: background 250ms ease-out;
     }
 
     .btn:active { background: var(--blue-10); }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
     .status {
-      margin-top: 12px;
+      margin-top: 10px;
       font-size: 12px;
       color: var(--slate-11);
       min-height: 18px;
@@ -125,75 +124,113 @@
 
     .status[data-error="true"] {
       padding: 8px 10px;
-      border-radius: 6px;
+      border-radius: 8px;
       border: 0.5px solid var(--red-9);
       background: var(--red-3);
       color: var(--red-11);
     }
 
-    .history {
-      margin-top: 20px;
-      padding-top: 16px;
+    .section {
+      margin-top: 18px;
+      padding-top: 14px;
       border-top: 0.5px solid var(--slate-6);
     }
 
-    .history-title {
-      font-size: 12px;
-      color: var(--slate-11);
-      margin-bottom: 8px;
-    }
-
-    .history-list {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-
-    .history-row {
+    .section-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      padding: 8px 10px;
-      border-radius: 6px;
-      border: 0.5px solid var(--slate-6);
-      background: var(--slate-1);
+      margin-bottom: 8px;
     }
 
-    .history-url {
-      flex: 1;
-      min-width: 0;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    .section-title {
       font-size: 12px;
-      color: var(--slate-12);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      background: none;
-      border: none;
-      padding: 0;
-      text-align: left;
-      cursor: pointer;
+      color: var(--slate-11);
+      font-weight: 500;
     }
 
-    .del-btn {
-      flex-shrink: 0;
-      height: 24px;
-      padding: 0 8px;
-      border-radius: 4px;
+    .mini-btn {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 6px;
       border: 0.5px solid var(--slate-6);
       background: transparent;
       color: var(--slate-11);
       font-size: 12px;
       cursor: pointer;
     }
+
+    .list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 0.5px solid var(--slate-6);
+      background: var(--slate-1);
+    }
+
+    .row-main {
+      flex: 1;
+      min-width: 0;
+      background: none;
+      border: none;
+      padding: 0;
+      text-align: left;
+      color: var(--slate-12);
+      cursor: pointer;
+    }
+
+    .row-title {
+      font-size: 13px;
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .row-sub {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--slate-11);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .join-btn {
+      flex-shrink: 0;
+      height: 28px;
+      padding: 0 12px;
+      border-radius: 6px;
+      border: none;
+      background: var(--blue-3);
+      color: var(--blue-11);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .empty {
+      font-size: 12px;
+      color: var(--slate-11);
+      padding: 6px 0;
+    }
   </style>
 </head>
 <body>
   <main class="card">
-    <h1>连接 Soqaro Lite</h1>
+    <h1>加入一起听</h1>
+
     <form id="connectForm">
-      <label for="serverInput">房主服务器地址</label>
+      <label for="serverInput">房主局域网地址</label>
       <input
         id="serverInput"
         type="text"
@@ -201,14 +238,27 @@
         autocomplete="off"
         autocapitalize="off"
         spellcheck="false"
-        placeholder="192.168.1.10:3000"
+        placeholder="192.168.1.10:17890"
       />
-      <button id="connectBtn" class="btn" type="submit">连接</button>
+      <button id="connectBtn" class="btn" type="submit">连接房间</button>
     </form>
     <div id="statusBox" class="status"></div>
-    <section id="historySection" class="history" style="display:none">
-      <div class="history-title">最近连接</div>
-      <div id="historyList" class="history-list"></div>
+
+    <section class="section">
+      <div class="section-head">
+        <span class="section-title">局域网自动发现</span>
+        <button id="scanBtn" class="mini-btn" type="button">刷新</button>
+      </div>
+      <div id="discoveredList" class="list">
+        <div class="empty">正在扫描附近房间…</div>
+      </div>
+    </section>
+
+    <section id="historySection" class="section" style="display:none">
+      <div class="section-head">
+        <span class="section-title">最近连接</span>
+      </div>
+      <div id="historyList" class="list"></div>
     </section>
   </main>
 
@@ -218,7 +268,9 @@
 
     const input = document.getElementById("serverInput");
     const btn = document.getElementById("connectBtn");
+    const scanBtn = document.getElementById("scanBtn");
     const statusBox = document.getElementById("statusBox");
+    const discoveredList = document.getElementById("discoveredList");
     const historySection = document.getElementById("historySection");
     const historyList = document.getElementById("historyList");
 
@@ -258,9 +310,7 @@
     function removeHistory(origin) {
       const next = readHistory().filter((x) => x !== origin);
       localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-      if (localStorage.getItem(LAST_KEY) === origin) {
-        localStorage.removeItem(LAST_KEY);
-      }
+      if (localStorage.getItem(LAST_KEY) === origin) localStorage.removeItem(LAST_KEY);
       renderHistory();
     }
 
@@ -274,12 +324,15 @@
       historyList.innerHTML = "";
       for (const origin of items) {
         const row = document.createElement("div");
-        row.className = "history-row";
+        row.className = "row";
 
         const openBtn = document.createElement("button");
         openBtn.type = "button";
-        openBtn.className = "history-url";
-        openBtn.textContent = origin;
+        openBtn.className = "row-main";
+        const sub = document.createElement("div");
+        sub.className = "row-sub";
+        sub.textContent = origin;
+        openBtn.appendChild(sub);
         openBtn.addEventListener("click", () => {
           input.value = origin;
           void connectTo(origin, false);
@@ -287,7 +340,7 @@
 
         const delBtn = document.createElement("button");
         delBtn.type = "button";
-        delBtn.className = "del-btn";
+        delBtn.className = "mini-btn";
         delBtn.textContent = "移除";
         delBtn.addEventListener("click", () => removeHistory(origin));
 
@@ -297,11 +350,63 @@
       }
     }
 
+    async function scanLanHosts() {
+      const plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.LanDiscovery;
+      if (!plugin || typeof plugin.discover !== "function") {
+        discoveredList.innerHTML = '<div class="empty">请手动输入电脑端显示的局域网地址</div>';
+        return;
+      }
+      scanBtn.disabled = true;
+      scanBtn.textContent = "扫描中";
+      discoveredList.innerHTML = '<div class="empty">正在搜索同一 Wi-Fi 下的房间…</div>';
+      try {
+        const res = await plugin.discover({ timeoutMs: 2200 });
+        const hosts = Array.isArray(res && res.hosts) ? res.hosts : [];
+        if (hosts.length === 0) {
+          discoveredList.innerHTML = '<div class="empty">暂未发现附近的一起听房间</div>';
+        } else {
+          discoveredList.innerHTML = "";
+          for (const h of hosts) {
+            const row = document.createElement("div");
+            row.className = "row";
+
+            const main = document.createElement("button");
+            main.type = "button";
+            main.className = "row-main";
+            const title = document.createElement("div");
+            title.className = "row-title";
+            title.textContent = h.roomName || "一起听房间";
+            const sub = document.createElement("div");
+            sub.className = "row-sub";
+            sub.textContent = h.host + ":" + h.port + " (" + (h.memberCount || 1) + " 人在线)";
+            main.appendChild(title);
+            main.appendChild(sub);
+            main.addEventListener("click", () => void connectTo(h.url, false));
+
+            const join = document.createElement("button");
+            join.type = "button";
+            join.className = "join-btn";
+            join.textContent = "加入";
+            join.addEventListener("click", () => void connectTo(h.url, false));
+
+            row.appendChild(main);
+            row.appendChild(join);
+            discoveredList.appendChild(row);
+          }
+        }
+      } catch {
+        discoveredList.innerHTML = '<div class="empty">扫描失败，请手动输入房主地址</div>';
+      } finally {
+        scanBtn.disabled = false;
+        scanBtn.textContent = "刷新";
+      }
+    }
+
     async function probeServer(origin, timeoutMs) {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
-        const res = await fetch(origin + "/health", {
+        const res = await fetch(origin + "/api/sync/info", {
           method: "GET",
           mode: "cors",
           cache: "no-store",
@@ -318,34 +423,37 @@
     async function connectTo(rawInput, isAuto) {
       const origin = normalizeOrigin(rawInput);
       if (!origin) {
-        setStatus("请输入有效的服务器地址，例如 192.168.1.10:3000", true);
+        setStatus("请输入有效的局域网地址，例如 192.168.1.10:17890", true);
         return;
       }
       btn.disabled = true;
-      setStatus("正在连接 " + origin + "...", false);
+      setStatus("正在连接 " + origin + "…", false);
 
-      const ok = await probeServer(origin, isAuto ? 2500 : 4500);
+      const ok = await probeServer(origin, isAuto ? 2200 : 4500);
       if (!ok) {
         btn.disabled = false;
         setStatus(
           isAuto
-            ? "上次连接的服务器暂不可达，请确认房主已启动或更换地址"
-            : "无法连接该地址，请确认房主已启动且在同一局域网或虚拟局域网内",
+            ? "上次连接的房间暂未开启，可从下方选择附近房间"
+            : "无法连接该地址，请确认电脑端已开启一起听且在同一 Wi-Fi 下",
           true
         );
         return;
       }
 
       saveHistory(origin);
-      window.location.href = origin + "/app";
+      window.location.href = origin + "/";
     }
 
     document.getElementById("connectForm").addEventListener("submit", (e) => {
       e.preventDefault();
       void connectTo(input.value, false);
     });
+    scanBtn.addEventListener("click", () => void scanLanHosts());
 
     renderHistory();
+    void scanLanHosts();
+
     const last = localStorage.getItem(LAST_KEY) || "";
     if (last) {
       input.value = last;

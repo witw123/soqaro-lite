@@ -44,6 +44,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SystemNotificationPlugin.class);
         registerPlugin(SystemMediaControlsPlugin.class);
         registerPlugin(AppUpdaterPlugin.class);
+        registerPlugin(LanDiscoveryPlugin.class);
         super.onCreate(savedInstanceState);
 
         // Edge-to-edge support for modern Android (API 30-35+)
@@ -71,7 +72,7 @@ public class MainActivity extends BridgeActivity {
             settings.setTextZoom(100);
             String currentUa = settings.getUserAgentString();
             if (currentUa != null && !currentUa.contains("SoqaroLiteNative/")) {
-                settings.setUserAgentString(currentUa + " SoqaroLiteNative/2.3");
+                settings.setUserAgentString(currentUa + " SoqaroLiteNative/3.0");
             }
             bridge.setWebViewClient(new BridgeWebViewClient(bridge) {
                 @Override
