@@ -1,0 +1,20 @@
+[package]
+name = "sync-room-server"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone reusable Rust WebSocket + mDNS multiplayer music sync room server."
+
+[dependencies]
+axum = { version = "0.8", features = ["ws"] }
+futures-util = "0.3"
+if-addrs = "0.13"
+mdns-sd = "0.13"
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tower-http = { version = "0.6", features = ["cors", "fs"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.26"

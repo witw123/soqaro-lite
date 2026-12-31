@@ -6,6 +6,7 @@ apps/desktop/dist/
 apps/desktop/release/
 apps/desktop/.cargo-target/
 apps/desktop/src-tauri/target/
+crates/*/target/
 apps/desktop/src-tauri/gen/
 coverage/
 .env
