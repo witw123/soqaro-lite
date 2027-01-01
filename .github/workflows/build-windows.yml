@@ -42,8 +42,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --no-frozen-lockfile
 
-      - name: Run tests
-        run: pnpm test:all
+      - name: Build frontend and run tests
+        run: pnpm build && pnpm test:all
 
       - name: Build NSIS installer and Portable EXE
         run: pnpm build:windows
