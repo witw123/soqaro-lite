@@ -191,8 +191,8 @@ export function BottomPlayer({ controller }: { controller: UnifiedAudioControlle
   };
 
   const footerClassName = isSoftGlass
-    ? "fixed inset-x-2.5 bottom-[calc(0.5rem+var(--safe-area-bottom))] z-[60] box-border flex h-14 flex-col justify-center overflow-visible md:inset-x-3 md:bottom-2.5 md:h-16"
-    : "fixed inset-x-2.5 bottom-[calc(0.5rem+var(--safe-area-bottom))] z-[60] box-border flex h-14 flex-col justify-center overflow-visible rounded-xl border border-surface-border bg-background-secondary/95 px-2.5 shadow-lg transition-[background-color,border-color,transform,opacity] duration-300 ease-out md:inset-x-0 md:bottom-0 md:h-16 md:rounded-none md:border-x-0 md:border-b-0 md:border-t md:border-surface-border md:bg-background-secondary/95 md:backdrop-blur-xl md:px-0 md:py-0";
+    ? "fixed inset-x-2.5 bottom-[calc(4rem+var(--safe-area-bottom))] z-[60] box-border flex h-14 flex-col justify-center overflow-visible md:inset-x-3 md:bottom-2.5 md:h-16"
+    : "fixed inset-x-2.5 bottom-[calc(3.75rem+var(--safe-area-bottom))] z-[60] box-border flex h-14 flex-col justify-center overflow-visible rounded-xl border border-surface-border bg-background-secondary/95 px-2.5 shadow-lg transition-[background-color,border-color,transform,opacity] duration-300 ease-out md:inset-x-0 md:bottom-0 md:h-16 md:rounded-none md:border-x-0 md:border-b-0 md:border-t md:border-surface-border md:bg-background-secondary/95 md:backdrop-blur-xl md:px-0 md:py-0";
 
   return (
     <>

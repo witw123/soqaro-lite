@@ -527,3 +527,65 @@
   --foreground: #ecedee;
   --foreground-muted: #9ba1a6;
 }
+
+/* Original Soqaro collapsible sidebar + workspace offset + mobile nav */
+:root {
+  --app-sidebar-width: 4rem;
+}
+
+html[data-sidebar-collapsed="false"] {
+  --app-sidebar-width: 12.5rem;
+}
+
+.app-sidebar {
+  width: var(--app-sidebar-width);
+  transition: width 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.app-sidebar__brand-mark {
+  border-radius: 0.625rem;
+  border: 0.5px solid color-mix(in srgb, #ffffff 22%, transparent);
+}
+
+.app-sidebar__nav-item,
+.app-sidebar__footer-control {
+  color: var(--foreground-muted);
+}
+
+.app-sidebar__nav-item:hover,
+.app-sidebar__footer-control:hover {
+  background: var(--surface-hover);
+  color: var(--foreground);
+}
+
+.app-sidebar__nav-item--active {
+  background: var(--accent-subtle);
+  color: var(--accent-muted);
+}
+
+.mobile-app-navigation__item {
+  color: var(--foreground-muted);
+}
+
+.mobile-app-navigation__item--active {
+  color: var(--accent);
+}
+
+@media (min-width: 768px) {
+  .app-workspace-main {
+    padding-left: var(--app-sidebar-width);
+    transition: padding-left 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  html[data-ui-theme="soft-glass"] .app-workspace-main {
+    padding-left: calc(var(--app-sidebar-width) + 0.75rem);
+  }
+}
+
+html[data-reduce-motion="true"] *,
+html[data-reduce-motion="true"] *::before,
+html[data-reduce-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}

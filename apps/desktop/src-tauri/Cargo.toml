@@ -1,6 +1,6 @@
 [package]
 name = "soqaro-desktop"
-version = "3.0.0"
+version = "3.0.1"
 description = "Soqaro Lite Standalone Music Player"
 authors = ["Soqaro Team"]
 edition = "2021"

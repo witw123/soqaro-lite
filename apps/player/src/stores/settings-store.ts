@@ -8,6 +8,8 @@ interface SettingsState {
   uiTheme: UiTheme;
   playerStyle: PlayerStyle;
   disableArtworkColor: boolean;
+  sidebarCollapsed: boolean;
+  reduceMotion: boolean;
   quality: AudioQuality;
   showTranslation: boolean;
   showRomanized: boolean;
@@ -18,10 +20,13 @@ interface SettingsState {
   setUiTheme: (uiTheme: UiTheme) => void;
   setPlayerStyle: (style: PlayerStyle) => void;
   setDisableArtworkColor: (disabled: boolean) => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  setReduceMotion: (reduce: boolean) => void;
   setQuality: (quality: AudioQuality) => void;
   setShowTranslation: (value: boolean) => void;
   setShowRomanized: (value: boolean) => void;
   setNickname: (nickname: string) => void;
+  resetDefaults: () => void;
 }
 
 function readLocal<T>(key: string, fallback: T): T {
@@ -34,11 +39,19 @@ function readLocal<T>(key: string, fallback: T): T {
   }
 }
 
+function applyLayoutAttrs(sidebarCollapsed: boolean, reduceMotion: boolean) {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.sidebarCollapsed = String(sidebarCollapsed);
+  document.documentElement.dataset.reduceMotion = String(reduceMotion);
+}
+
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   theme: readLocal<ThemePreference>("soqaro-theme", "system"),
   uiTheme: readLocal<UiTheme>("soqaro-ui-theme", "default"),
   playerStyle: readLocal<PlayerStyle>("soqaro-player-style", "square-cover"),
   disableArtworkColor: readLocal<string>("soqaro-disable-artwork-color", "false") === "true",
+  sidebarCollapsed: readLocal<string>("soqaro-sidebar-collapsed", "true") !== "false",
+  reduceMotion: readLocal<string>("soqaro-reduce-motion", "false") === "true",
   quality: readLocal<AudioQuality>("soqaro-quality", "exhigh"),
   showTranslation: readLocal<string>("soqaro-show-translation", "true") !== "false",
   showRomanized: readLocal<string>("soqaro-show-romanized", "false") === "true",
@@ -48,6 +61,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   async hydrate() {
     if (get().hydrated) return;
     applyThemeToDocument(get().theme, get().uiTheme);
+    applyLayoutAttrs(get().sidebarCollapsed, get().reduceMotion);
 
     if (playerBridge.isDesktop()) {
       const [
@@ -55,6 +69,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         uiTheme,
         playerStyle,
         disableArtworkColor,
+        sidebarCollapsed,
+        reduceMotion,
         quality,
         showTranslation,
         showRomanized,
@@ -64,15 +80,22 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         playerBridge.getSetting<UiTheme>("uiTheme"),
         playerBridge.getSetting<PlayerStyle>("playerStyle"),
         playerBridge.getSetting<boolean>("disableArtworkColor"),
+        playerBridge.getSetting<boolean>("sidebarCollapsed"),
+        playerBridge.getSetting<boolean>("reduceMotion"),
         playerBridge.getSetting<AudioQuality>("quality"),
         playerBridge.getSetting<boolean>("showTranslation"),
         playerBridge.getSetting<boolean>("showRomanized"),
         playerBridge.getSetting<string>("nickname")
-      ]).catch(() => [null, null, null, null, null, null, null, null] as const);
+      ]).catch(() => [null, null, null, null, null, null, null, null, null, null] as const);
 
       const nextTheme = theme ?? get().theme;
       const nextUiTheme = uiTheme ?? get().uiTheme;
+      const nextCollapsed =
+        typeof sidebarCollapsed === "boolean" ? sidebarCollapsed : get().sidebarCollapsed;
+      const nextReduce = typeof reduceMotion === "boolean" ? reduceMotion : get().reduceMotion;
       applyThemeToDocument(nextTheme, nextUiTheme);
+      applyLayoutAttrs(nextCollapsed, nextReduce);
+
       set({
         theme: nextTheme,
         uiTheme: nextUiTheme,
@@ -81,6 +104,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           typeof disableArtworkColor === "boolean"
             ? disableArtworkColor
             : get().disableArtworkColor,
+        sidebarCollapsed: nextCollapsed,
+        reduceMotion: nextReduce,
         quality: quality ?? get().quality,
         showTranslation:
           typeof showTranslation === "boolean" ? showTranslation : get().showTranslation,
@@ -136,6 +161,28 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     void playerBridge.setSetting("disableArtworkColor", disableArtworkColor).catch(() => {});
   },
 
+  setSidebarCollapsed(sidebarCollapsed) {
+    set({ sidebarCollapsed });
+    applyLayoutAttrs(sidebarCollapsed, get().reduceMotion);
+    try {
+      localStorage.setItem("soqaro-sidebar-collapsed", String(sidebarCollapsed));
+    } catch {
+      // ignore
+    }
+    void playerBridge.setSetting("sidebarCollapsed", sidebarCollapsed).catch(() => {});
+  },
+
+  setReduceMotion(reduceMotion) {
+    set({ reduceMotion });
+    applyLayoutAttrs(get().sidebarCollapsed, reduceMotion);
+    try {
+      localStorage.setItem("soqaro-reduce-motion", String(reduceMotion));
+    } catch {
+      // ignore
+    }
+    void playerBridge.setSetting("reduceMotion", reduceMotion).catch(() => {});
+  },
+
   setQuality(quality) {
     set({ quality });
     try {
@@ -175,5 +222,17 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       // ignore
     }
     void playerBridge.setSetting("nickname", clean).catch(() => {});
+  },
+
+  resetDefaults() {
+    get().setTheme("system");
+    get().setUiTheme("default");
+    get().setPlayerStyle("square-cover");
+    get().setDisableArtworkColor(false);
+    get().setSidebarCollapsed(true);
+    get().setReduceMotion(false);
+    get().setQuality("exhigh");
+    get().setShowTranslation(true);
+    get().setShowRomanized(false);
   }
 }));
