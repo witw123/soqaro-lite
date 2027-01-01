@@ -1,11 +1,13 @@
 import { create } from "zustand";
 import { playerBridge } from "@/lib/bridge";
 import { applyThemeToDocument } from "@/lib/theme-profiles";
-import type { AudioQuality, ThemePreference, UiTheme } from "@/lib/types";
+import type { AudioQuality, PlayerStyle, ThemePreference, UiTheme } from "@/lib/types";
 
 interface SettingsState {
   theme: ThemePreference;
   uiTheme: UiTheme;
+  playerStyle: PlayerStyle;
+  disableArtworkColor: boolean;
   quality: AudioQuality;
   showTranslation: boolean;
   showRomanized: boolean;
@@ -14,6 +16,8 @@ interface SettingsState {
   hydrate: () => Promise<void>;
   setTheme: (theme: ThemePreference) => void;
   setUiTheme: (uiTheme: UiTheme) => void;
+  setPlayerStyle: (style: PlayerStyle) => void;
+  setDisableArtworkColor: (disabled: boolean) => void;
   setQuality: (quality: AudioQuality) => void;
   setShowTranslation: (value: boolean) => void;
   setShowRomanized: (value: boolean) => void;
@@ -33,6 +37,8 @@ function readLocal<T>(key: string, fallback: T): T {
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   theme: readLocal<ThemePreference>("soqaro-theme", "system"),
   uiTheme: readLocal<UiTheme>("soqaro-ui-theme", "default"),
+  playerStyle: readLocal<PlayerStyle>("soqaro-player-style", "square-cover"),
+  disableArtworkColor: readLocal<string>("soqaro-disable-artwork-color", "false") === "true",
   quality: readLocal<AudioQuality>("soqaro-quality", "exhigh"),
   showTranslation: readLocal<string>("soqaro-show-translation", "true") !== "false",
   showRomanized: readLocal<string>("soqaro-show-romanized", "false") === "true",
@@ -44,15 +50,25 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     applyThemeToDocument(get().theme, get().uiTheme);
 
     if (playerBridge.isDesktop()) {
-      const [theme, uiTheme, quality, showTranslation, showRomanized, nickname] =
-        await Promise.all([
-          playerBridge.getSetting<ThemePreference>("theme"),
-          playerBridge.getSetting<UiTheme>("uiTheme"),
-          playerBridge.getSetting<AudioQuality>("quality"),
-          playerBridge.getSetting<boolean>("showTranslation"),
-          playerBridge.getSetting<boolean>("showRomanized"),
-          playerBridge.getSetting<string>("nickname")
-        ]).catch(() => [null, null, null, null, null, null] as const);
+      const [
+        theme,
+        uiTheme,
+        playerStyle,
+        disableArtworkColor,
+        quality,
+        showTranslation,
+        showRomanized,
+        nickname
+      ] = await Promise.all([
+        playerBridge.getSetting<ThemePreference>("theme"),
+        playerBridge.getSetting<UiTheme>("uiTheme"),
+        playerBridge.getSetting<PlayerStyle>("playerStyle"),
+        playerBridge.getSetting<boolean>("disableArtworkColor"),
+        playerBridge.getSetting<AudioQuality>("quality"),
+        playerBridge.getSetting<boolean>("showTranslation"),
+        playerBridge.getSetting<boolean>("showRomanized"),
+        playerBridge.getSetting<string>("nickname")
+      ]).catch(() => [null, null, null, null, null, null, null, null] as const);
 
       const nextTheme = theme ?? get().theme;
       const nextUiTheme = uiTheme ?? get().uiTheme;
@@ -60,8 +76,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       set({
         theme: nextTheme,
         uiTheme: nextUiTheme,
+        playerStyle: playerStyle ?? get().playerStyle,
+        disableArtworkColor:
+          typeof disableArtworkColor === "boolean"
+            ? disableArtworkColor
+            : get().disableArtworkColor,
         quality: quality ?? get().quality,
-        showTranslation: typeof showTranslation === "boolean" ? showTranslation : get().showTranslation,
+        showTranslation:
+          typeof showTranslation === "boolean" ? showTranslation : get().showTranslation,
         showRomanized: typeof showRomanized === "boolean" ? showRomanized : get().showRomanized,
         nickname: nickname || get().nickname,
         hydrated: true
@@ -92,6 +114,26 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       // ignore
     }
     void playerBridge.setSetting("uiTheme", uiTheme).catch(() => {});
+  },
+
+  setPlayerStyle(playerStyle) {
+    set({ playerStyle });
+    try {
+      localStorage.setItem("soqaro-player-style", playerStyle);
+    } catch {
+      // ignore
+    }
+    void playerBridge.setSetting("playerStyle", playerStyle).catch(() => {});
+  },
+
+  setDisableArtworkColor(disableArtworkColor) {
+    set({ disableArtworkColor });
+    try {
+      localStorage.setItem("soqaro-disable-artwork-color", String(disableArtworkColor));
+    } catch {
+      // ignore
+    }
+    void playerBridge.setSetting("disableArtworkColor", disableArtworkColor).catch(() => {});
   },
 
   setQuality(quality) {

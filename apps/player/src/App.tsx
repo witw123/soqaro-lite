@@ -11,7 +11,6 @@ import { PlaylistsView } from "@/components/PlaylistsView";
 import { SyncRoomView } from "@/components/SyncRoomView";
 import { SettingsView } from "@/components/SettingsView";
 import { BottomPlayer } from "@/components/BottomPlayer";
-import { LyricsOverlay } from "@/components/LyricsOverlay";
 import { DesktopLyricsWindow } from "@/components/DesktopLyricsWindow";
 
 type NavKey = "search" | "playlists" | "sync" | "settings";
@@ -73,7 +72,7 @@ function MainPlayerApp() {
     >
       <SoftGlassBackdrop />
 
-      <div className="flex flex-1 min-h-0 flex-col md:flex-row">
+      <div className="flex flex-1 min-h-0 flex-col md:flex-row pb-16">
         {/* Desktop Sidebar */}
         <SoftGlassSurface
           glassRadius={0}
@@ -152,7 +151,6 @@ function MainPlayerApp() {
       </div>
 
       <BottomPlayer controller={controller} />
-      <LyricsOverlay controller={controller} />
     </div>
   );
 }

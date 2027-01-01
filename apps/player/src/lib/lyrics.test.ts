@@ -34,7 +34,7 @@ describe("lyrics parser & karaoke renderer", () => {
 
   it("never combines color:transparent with currentColor in karaoke gradients", () => {
     const overlaySrc = readFileSync(
-      path.resolve(__dirname, "../components/LyricsOverlay.tsx"),
+      path.resolve(__dirname, "../components/player/RoomLyricsPanel.tsx"),
       "utf8"
     );
     const desktopSrc = readFileSync(

@@ -19,6 +19,8 @@ export type ResolvedTheme = Exclude<ThemePreference, "system">;
 
 export type UiTheme = "default" | "soft-glass";
 
+export type PlayerStyle = "square-cover" | "vinyl";
+
 /** Matches Rust `StoredTrack` in `storage.rs` */
 export interface TrackItem {
   id: string;

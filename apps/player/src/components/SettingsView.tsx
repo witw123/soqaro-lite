@@ -43,11 +43,15 @@ const THEME_KEYS: ResolvedTheme[] = [
 export function SettingsView() {
   const theme = useSettingsStore((s) => s.theme);
   const uiTheme = useSettingsStore((s) => s.uiTheme);
+  const playerStyle = useSettingsStore((s) => s.playerStyle);
+  const disableArtworkColor = useSettingsStore((s) => s.disableArtworkColor);
   const quality = useSettingsStore((s) => s.quality);
   const showTranslation = useSettingsStore((s) => s.showTranslation);
   const showRomanized = useSettingsStore((s) => s.showRomanized);
   const setTheme = useSettingsStore((s) => s.setTheme);
   const setUiTheme = useSettingsStore((s) => s.setUiTheme);
+  const setPlayerStyle = useSettingsStore((s) => s.setPlayerStyle);
+  const setDisableArtworkColor = useSettingsStore((s) => s.setDisableArtworkColor);
   const setQuality = useSettingsStore((s) => s.setQuality);
   const setShowTranslation = useSettingsStore((s) => s.setShowTranslation);
   const setShowRomanized = useSettingsStore((s) => s.setShowRomanized);
@@ -136,6 +140,49 @@ export function SettingsView() {
               );
             })}
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm">播放器封面样式</span>
+          <div
+            className="inline-flex rounded-lg p-0.5"
+            style={{
+              border: "0.5px solid var(--surface-border)",
+              backgroundColor: "var(--background)"
+            }}
+          >
+            {(
+              [
+                { id: "square-cover", label: "方形封面" },
+                { id: "vinyl", label: "黑胶唱片" }
+              ] as const
+            ).map((opt) => {
+              const active = playerStyle === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setPlayerStyle(opt.id)}
+                  className="rounded-md px-3 py-1 text-xs font-medium cursor-pointer transition-colors duration-[250ms] ease-out"
+                  style={{
+                    backgroundColor: active ? "var(--accent-subtle)" : "transparent",
+                    color: active ? "var(--accent-muted)" : "var(--foreground-muted)"
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-3" data-theme={currentMode}>
+          <span className="text-sm">专辑封面动态取色</span>
+          <Switch
+            aria-label="专辑封面动态取色"
+            checked={!disableArtworkColor}
+            onCheckedChange={(checked) => setDisableArtworkColor(!checked)}
+          />
         </div>
 
         <div className="flex flex-col gap-2">

@@ -93,6 +93,13 @@
     --native-safe-bottom: 0px;
     --safe-area-top: max(env(safe-area-inset-top, 0px), var(--native-safe-top, 0px));
     --safe-area-bottom: max(env(safe-area-inset-bottom, 0px), var(--native-safe-bottom, 0px));
+    --app-dvh: 1vh;
+  }
+
+  @supports (height: 100dvh) {
+    :root {
+      --app-dvh: 1dvh;
+    }
   }
 
   :is(html[data-theme="light"], html[data-theme-mode="light"]) {
@@ -401,9 +408,122 @@
   color: color-mix(in oklab, var(--foreground) 82%, transparent);
 }
 
-/* Native range input tuned to Radix Colors */
-input[type="range"].player-range {
-  accent-color: var(--accent);
-  height: 4px;
-  cursor: pointer;
+/* Original Soqaro immersive / room lyrics / desktop lyrics utility classes */
+.hide-scrollbar {
+  scrollbar-width: none;
+}
+.hide-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.room-lyrics-line--active {
+  --lyric-active-ink: var(--foreground);
+  color: var(--lyric-active-ink);
+}
+
+.room-lyrics-line--pending {
+  color: color-mix(in oklab, var(--foreground) 85%, transparent);
+}
+
+.room-lyrics-line--inactive {
+  color: color-mix(in oklab, var(--foreground) 48%, transparent);
+}
+
+.room-lyrics-line--inactive:hover {
+  color: color-mix(in oklab, var(--foreground) 84%, transparent);
+}
+
+.room-lyrics-play-cue {
+  color: color-mix(in oklab, var(--foreground) 65%, transparent);
+}
+
+.room-lyrics-sub--active {
+  color: color-mix(in oklab, var(--foreground) 76%, transparent);
+}
+
+.room-lyrics-sub--romanized {
+  color: color-mix(in oklab, var(--foreground) 64%, transparent);
+}
+
+.room-lyrics-sub--inactive {
+  color: color-mix(in oklab, var(--foreground) 38%, transparent);
+}
+
+.room-lyrics-line--inactive:hover .room-lyrics-sub--inactive {
+  color: color-mix(in oklab, var(--foreground) 64%, transparent);
+}
+
+.room-lyrics-control-btn {
+  border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
+  background-color: transparent;
+  color: color-mix(in oklab, var(--foreground) 62%, transparent);
+}
+
+.room-lyrics-control-btn:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--foreground) 28%, transparent);
+  background-color: color-mix(in oklab, var(--foreground) 10%, transparent);
+  color: var(--foreground);
+}
+
+.room-lyrics-control-btn--active {
+  border-color: color-mix(in oklab, var(--foreground) 30%, transparent);
+  background-color: color-mix(in oklab, var(--foreground) 14%, transparent);
+  color: var(--foreground);
+}
+
+.room-lyrics-offset-group {
+  border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
+}
+
+.immersive-drag-handle {
+  background-color: color-mix(in oklab, var(--foreground) 28%, transparent);
+}
+
+.immersive-slider-track {
+  background-color: color-mix(in oklab, var(--foreground) 20%, transparent);
+}
+
+.immersive-capsule-badge {
+  border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
+  background-color: color-mix(in oklab, var(--foreground) 8%, transparent);
+  color: color-mix(in oklab, var(--foreground) 78%, transparent);
+}
+
+.immersive-capsule-badge:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--foreground) 26%, transparent);
+  background-color: color-mix(in oklab, var(--foreground) 14%, transparent);
+  color: var(--foreground);
+}
+
+.immersive-footer-btn--active {
+  background-color: color-mix(in oklab, var(--foreground) 14%, transparent);
+}
+
+/* Keep desktop floating lyrics strictly high-contrast white even in light host theme */
+:is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface,
+:is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class~="text-white"] {
+  color: #ffffff !important;
+}
+
+:is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class*="text-white/"] {
+  color: rgba(255, 255, 255, 0.82) !important;
+}
+
+:is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class~="border-white/15"] {
+  border-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+:is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class~="border-white/35"] {
+  border-color: rgba(255, 255, 255, 0.35) !important;
+}
+
+:is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class~="bg-white"] {
+  background-color: #ffffff !important;
+  color: #111113 !important;
+}
+
+/* Immersive player always uses dark backdrop palette so text stays crisp white */
+.immersive-player-overlay {
+  --foreground: #ecedee;
+  --foreground-muted: #9ba1a6;
 }

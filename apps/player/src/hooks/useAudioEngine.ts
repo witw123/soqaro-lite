@@ -19,12 +19,17 @@ export interface DesktopLyricsPayload {
   type: "state";
   trackTitle: string;
   trackArtist: string;
+  artworkUrl: string | null;
+  durationMs: number;
   isPlaying: boolean;
   positionMs: number;
+  anchorAt: number;
   wordSyncedLyric: string | null;
   plainLyric: string | null;
   translatedLyric: string | null;
+  romanizedLyric: string | null;
   showTranslation: boolean;
+  showRomanized: boolean;
 }
 
 export interface DesktopLyricsCommand {
@@ -74,6 +79,7 @@ export function useAudioEngine(): UnifiedAudioController {
   const nickname = useSettingsStore((s) => s.nickname);
   const quality = useSettingsStore((s) => s.quality);
   const showTranslation = useSettingsStore((s) => s.showTranslation);
+  const showRomanized = useSettingsStore((s) => s.showRomanized);
 
   const localQueue = usePlayerStore((s) => s.queue);
   const localIndex = usePlayerStore((s) => s.currentIndex);
@@ -429,17 +435,22 @@ export function useAudioEngine(): UnifiedAudioController {
         type: "state",
         trackTitle: activeTrack?.title ?? "",
         trackArtist: activeTrack?.artist ?? "",
+        artworkUrl: activeTrack?.artworkUrl ?? null,
+        durationMs: localDurationMs || activeTrack?.durationMs || 0,
         isPlaying: activeIsPlaying,
         positionMs: localPositionMs,
+        anchorAt: Date.now(),
         wordSyncedLyric: lyrics?.wordSyncedLyric ?? null,
         plainLyric: lyrics?.plainLyric ?? null,
         translatedLyric: lyrics?.translatedLyric ?? null,
-        showTranslation
+        romanizedLyric: lyrics?.romanizedLyric ?? null,
+        showTranslation,
+        showRomanized
       };
       channel.postMessage(payload);
     }
     return () => channel.close();
-  }, [activeTrack, activeIsPlaying, localPositionMs, lyrics, showTranslation]);
+  }, [activeTrack, activeIsPlaying, localDurationMs, localPositionMs, lyrics, showRomanized, showTranslation]);
 
   const seekTo = (positionMs: number) => {
     const clamped = Math.max(0, Math.round(positionMs));

@@ -11,6 +11,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@radix-ui/react-popover": "^1.1.6",
     "@soqaro/sync-room": "workspace:*",
     "@tauri-apps/api": "^2.5.0",
     "clsx": "^2.1.1",

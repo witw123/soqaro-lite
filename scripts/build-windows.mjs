@@ -11,6 +11,7 @@ const releaseDir = path.join(rootDir, "release");
 
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
 const version = pkg.version || "3.0.0";
+const stageOnly = process.argv.includes("--stage-only");
 
 function run(command, args, cwd = rootDir) {
   console.log(`\n> ${command} ${args.join(" ")}`);
@@ -36,16 +37,13 @@ function findNsisInstaller(dir) {
   return setup ? path.join(dir, setup) : null;
 }
 
-console.log(`=== Building Soqaro Lite v${version} (Windows Installer + Portable EXE) ===`);
+if (!stageOnly) {
+  console.log(`=== Building Soqaro Lite v${version} (Windows Installer + Portable EXE) ===`);
+  run("pnpm", ["--filter", "@soqaro/sync-room", "build"]);
+  run("pnpm", ["--filter", "@soqaro/player", "build"]);
+  run("pnpm", ["--filter", "@soqaro/desktop", "exec", "tauri", "build", "--bundles", "nsis"]);
+}
 
-// 1. Build reusable sync-room package + Vite player frontend
-run("pnpm", ["--filter", "@soqaro/sync-room", "build"]);
-run("pnpm", ["--filter", "@soqaro/player", "build"]);
-
-// 2. Build Tauri native desktop binary + NSIS standard installer
-run("pnpm", ["--filter", "@soqaro/desktop", "exec", "tauri", "build", "--bundles", "nsis"]);
-
-// 3. Stage both deliverables in release/
 fs.mkdirSync(releaseDir, { recursive: true });
 
 const targetReleaseDir = path.join(tauriDir, "target", "release");
@@ -62,20 +60,16 @@ const nsisDest = path.join(releaseDir, `Soqaro-Lite-${version}-x64-Setup.exe`);
 if (nsisSource) {
   fs.copyFileSync(nsisSource, nsisDest);
   console.log(`NSIS Installer -> ${nsisDest}`);
-} else {
-  console.warn(`WARNING: NSIS installer not found in ${nsisDir}`);
 }
 
-// Deliverable B: Portable zero-install folder + standalone exe + zip
-const portableDir = path.join(releaseDir, "soqaro-lite-portable");
-fs.rmSync(portableDir, { recursive: true, force: true });
-fs.mkdirSync(portableDir, { recursive: true });
-
-const portableExePath = path.join(portableDir, "Soqaro-Lite.exe");
-fs.copyFileSync(nativeExePath, portableExePath);
-fs.cpSync(playerDistDir, path.join(portableDir, "player-dist"), { recursive: true });
+// Deliverable B: Clean portable staging folder -> ZIP (never includes user data/ or hits locks)
+const stageDir = path.join(releaseDir, ".portable-stage");
+fs.rmSync(stageDir, { recursive: true, force: true });
+fs.mkdirSync(stageDir, { recursive: true });
+fs.copyFileSync(nativeExePath, path.join(stageDir, "Soqaro-Lite.exe"));
+fs.cpSync(playerDistDir, path.join(stageDir, "player-dist"), { recursive: true });
 fs.writeFileSync(
-  path.join(portableDir, "portable.txt"),
+  path.join(stageDir, "portable.txt"),
   "This marker keeps Soqaro Lite user data inside ./data next to Soqaro-Lite.exe.\n",
   "utf8"
 );
@@ -88,15 +82,40 @@ if (process.platform === "win32") {
     [
       "-NoProfile",
       "-Command",
-      `Compress-Archive -Path '${portableDir}\\*' -DestinationPath '${portableZipPath}' -Force`
+      `Compress-Archive -Path '${stageDir}\\*' -DestinationPath '${portableZipPath}' -Force`
     ],
     { stdio: "inherit" }
   );
 }
+fs.rmSync(stageDir, { recursive: true, force: true });
 
-const exeSizeMb = (fs.statSync(portableExePath).size / (1024 * 1024)).toFixed(2);
+// Update unzipped portable folder in-place while preserving ./data
+const portableDir = path.join(releaseDir, "soqaro-lite-portable");
+fs.mkdirSync(portableDir, { recursive: true });
+const portableExePath = path.join(portableDir, "Soqaro-Lite.exe");
+let portableFolderUpdated = true;
+try {
+  fs.copyFileSync(nativeExePath, portableExePath);
+  const portablePlayerDist = path.join(portableDir, "player-dist");
+  fs.rmSync(portablePlayerDist, { recursive: true, force: true });
+  fs.cpSync(playerDistDir, portablePlayerDist, { recursive: true });
+  fs.writeFileSync(
+    path.join(portableDir, "portable.txt"),
+    "This marker keeps Soqaro Lite user data inside ./data next to Soqaro-Lite.exe.\n",
+    "utf8"
+  );
+} catch (error) {
+  portableFolderUpdated = false;
+  console.warn(
+    `WARNING: Could not overwrite ${portableExePath} (likely currently running). Close Soqaro-Lite.exe and re-run with --stage-only, or extract ${portableZipPath}.`
+  );
+}
+
+const exeSizeMb = (fs.statSync(nativeExePath).size / (1024 * 1024)).toFixed(2);
 console.log(`\n=== Build Complete ===`);
-console.log(`Portable EXE  : ${portableExePath} (${exeSizeMb} MB)`);
+if (portableFolderUpdated) {
+  console.log(`Portable EXE  : ${portableExePath} (${exeSizeMb} MB)`);
+}
 if (fs.existsSync(portableZipPath)) {
   const zipSizeMb = (fs.statSync(portableZipPath).size / (1024 * 1024)).toFixed(2);
   console.log(`Portable ZIP  : ${portableZipPath} (${zipSizeMb} MB)`);
