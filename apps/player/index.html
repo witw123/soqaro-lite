@@ -10,11 +10,6 @@
     <script>
       (function () {
         try {
-          var meta = document.querySelector('meta[name="color-scheme"]');
-          var storedScheme = localStorage.getItem("soqaro-color-scheme");
-          if (meta && (storedScheme === "light" || storedScheme === "dark")) {
-            meta.setAttribute("content", storedScheme);
-          }
           var pref = localStorage.getItem("soqaro-theme") || "system";
           var resolved = pref;
           if (pref === "system") {
@@ -27,6 +22,10 @@
             resolved === "sage-light" ||
             resolved === "midnight-light" ||
             resolved === "paper";
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) {
+            meta.setAttribute("content", pref === "system" ? "light dark" : isLight ? "light" : "dark");
+          }
           document.documentElement.dataset.theme = resolved;
           document.documentElement.dataset.themeMode = isLight ? "light" : "dark";
           var uiTheme = localStorage.getItem("soqaro-ui-theme") || "default";

@@ -1,4 +1,5 @@
 import {
+  Cloud,
   ListMusic,
   Moon,
   PanelLeftClose,
@@ -12,12 +13,12 @@ import { Glass } from "glisse";
 import { useSoftGlassState } from "@/components/SoftGlassSurface";
 import {
   isLightTheme,
-  resolveTheme,
-  togglePairedLightDarkTheme
+  togglePairedLightDarkTheme,
+  useResolvedTheme
 } from "@/lib/theme-profiles";
 import { useSettingsStore } from "@/stores/settings-store";
 
-export type NavKey = "playlists" | "search" | "sync" | "settings";
+export type NavKey = "playlists" | "cloud" | "search" | "sync" | "settings";
 
 export function BrandGlyph({ size = 18 }: { size?: number }) {
   return (
@@ -60,7 +61,8 @@ export function AppSidebar({
   const reduceMotion = useSettingsStore((s) => s.reduceMotion);
   const { enabled: isSoftGlass, mode: softGlassMode } = useSoftGlassState();
 
-  const isDark = !isLightTheme(resolveTheme(theme));
+  const resolvedTheme = useResolvedTheme(theme);
+  const isDark = !isLightTheme(resolvedTheme);
   const themeActionLabel = isDark ? "浅色模式" : "深色模式";
 
   const handleThemeToggle = () => {
@@ -80,6 +82,7 @@ export function AppSidebar({
     isDesktop
       ? [
           { id: "playlists", label: "我的歌单", icon: ListMusic },
+          { id: "cloud", label: "云歌单", icon: Cloud },
           { id: "search", label: "搜索音乐", icon: Search },
           { id: "sync", label: "一起听", icon: Radio, dot: isSyncConnected }
         ]
@@ -255,6 +258,7 @@ export function MobileAppNavigation({
     isDesktop
       ? [
           { id: "playlists", label: "歌单", icon: ListMusic },
+          { id: "cloud", label: "云歌单", icon: Cloud },
           { id: "search", label: "搜索", icon: Search },
           { id: "sync", label: "一起听", icon: Radio, dot: isSyncConnected },
           { id: "settings", label: "设置", icon: Settings }
@@ -267,7 +271,7 @@ export function MobileAppNavigation({
 
   const grid = (
     <div
-      className={`grid h-full ${items.length === 4 ? "grid-cols-4" : "grid-cols-3"} items-stretch px-1 pb-[var(--safe-area-bottom)] pt-0.5`}
+      className={`grid h-full ${items.length === 5 ? "grid-cols-5" : "grid-cols-3"} items-stretch px-1 pb-[var(--safe-area-bottom)] pt-0.5`}
     >
       {items.map((item) => {
         const Icon = item.icon;

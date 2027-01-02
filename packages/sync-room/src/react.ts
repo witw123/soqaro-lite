@@ -59,6 +59,10 @@ export interface UseSyncRoomResult {
   removeFromQueue: (queueItemIds: string[]) => boolean;
   reorderQueue: (queueItemIds: string[]) => boolean;
   clearQueue: () => boolean;
+  updateRoom: (input: {
+    roomName?: string;
+    newMemberPermissions?: SyncMemberPermissions;
+  }) => boolean;
   updateMemberPermissions: (memberId: string, permissions: SyncMemberPermissions) => boolean;
   kickMember: (memberId: string) => boolean;
 }
@@ -234,6 +238,7 @@ export function useSyncRoom(options: UseSyncRoomOptions): UseSyncRoomResult {
       removeFromQueue: client.removeFromQueue.bind(client),
       reorderQueue: client.reorderQueue.bind(client),
       clearQueue: client.clearQueue.bind(client),
+      updateRoom: client.updateRoom.bind(client),
       updateMemberPermissions: client.updateMemberPermissions.bind(client),
       kickMember: client.kickMember.bind(client)
     }),

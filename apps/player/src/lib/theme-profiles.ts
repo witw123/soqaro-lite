@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type { ResolvedTheme, ThemePreference, UiTheme } from "./types";
 
 export interface ThemePreviewPalette {
@@ -176,17 +177,44 @@ export const THEME_PROFILES: Record<ResolvedTheme, ThemeProfile> = {
   }
 };
 
-export function resolveTheme(preference: ThemePreference): ResolvedTheme {
+function subscribeSystemColorScheme(callback: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return () => {};
+  }
+  const mq = window.matchMedia("(prefers-color-scheme: light)");
+  mq.addEventListener("change", callback);
+  return () => mq.removeEventListener("change", callback);
+}
+
+function getSystemPrefersLightSnapshot(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(prefers-color-scheme: light)").matches;
+}
+
+export function useSystemPrefersLight(): boolean {
+  return useSyncExternalStore(
+    subscribeSystemColorScheme,
+    getSystemPrefersLightSnapshot,
+    () => false
+  );
+}
+
+export function useResolvedTheme(preference: ThemePreference): ResolvedTheme {
+  const systemPrefersLight = useSystemPrefersLight();
+  if (preference === "system") {
+    return systemPrefersLight ? "light" : "dark";
+  }
+  return preference;
+}
+
+export function resolveTheme(preference: ThemePreference, prefersLight?: boolean): ResolvedTheme {
   if (preference !== "system") {
     return preference;
   }
-  if (
-    typeof window !== "undefined" &&
-    window.matchMedia?.("(prefers-color-scheme: light)").matches
-  ) {
-    return "light";
-  }
-  return "dark";
+  const light = prefersLight ?? getSystemPrefersLightSnapshot();
+  return light ? "light" : "dark";
 }
 
 export function isLightTheme(theme: ResolvedTheme): boolean {

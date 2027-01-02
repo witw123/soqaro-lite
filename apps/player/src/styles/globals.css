@@ -65,14 +65,22 @@
 
     /* Radix Colors - Amber (Dark) */
     --amber-3: #302008;
+    --amber-7: #704800;
     --amber-9: #ffc53d;
     --amber-11: #ffca16;
 
     /* Radix Colors - Red (Dark) */
     --red-3: #3b1219;
     --red-6: #72232d;
+    --red-7: #8c333a;
     --red-9: #e5484d;
     --red-11: #ff9592;
+
+    /* Radix Colors - Pink (Dark) */
+    --pink-3: #3a1427;
+    --pink-6: #692948;
+    --pink-9: #d6409f;
+    --pink-11: #ff8dcc;
 
     --background: var(--slate-1);
     --background-secondary: var(--slate-2);
@@ -131,14 +139,22 @@
 
     /* Radix Colors - Amber (Light) */
     --amber-3: #fff7c2;
+    --amber-7: #e7c400;
     --amber-9: #ffc53d;
     --amber-11: #ab6400;
 
     /* Radix Colors - Red (Light) */
     --red-3: #feebec;
     --red-6: #fdbdbe;
+    --red-7: #f4a9aa;
     --red-9: #e5484d;
     --red-11: #ce2c31;
+
+    /* Radix Colors - Pink (Light) */
+    --pink-3: #fce5f3;
+    --pink-6: #f3bedc;
+    --pink-9: #d6409f;
+    --pink-11: #c2298a;
 
     --background: var(--slate-1);
     --background-secondary: var(--slate-2);
@@ -274,6 +290,7 @@
   }
 
   html[data-ui-theme="soft-glass"] {
+    /* Official Glisse public custom properties */
     --lg-fill: var(--accent);
     --lg-on: var(--accent);
     --lg-off: color-mix(in srgb, var(--slate-6) 72%, transparent);
@@ -284,21 +301,61 @@
     --lg-rim-shine: 0.9;
     --lg-corner-shape: squircle;
     --lg-sidebar-selection: color-mix(in srgb, var(--accent) 20%, transparent);
-    --lg-glass-panel: color-mix(in srgb, var(--slate-2) 48%, transparent);
-    --surface-border: rgba(255, 255, 255, 0.16);
+
+    /* Harmonized surface tokens for non-Glisse panels */
+    --lg-canvas: var(--slate-1);
+    --lg-glass-panel: color-mix(in srgb, var(--slate-2) 44%, transparent);
+    --lg-glass-nested: color-mix(in srgb, var(--slate-3) 36%, transparent);
+    --lg-glass-field: color-mix(in srgb, var(--slate-1) 46%, transparent);
+    --lg-glass-elevated: color-mix(in srgb, var(--slate-2) 64%, transparent);
+    --lg-glass-hover: color-mix(in srgb, var(--slate-4) 52%, transparent);
+
+    --lg-rim-border: rgba(255, 255, 255, 0.16);
+    --lg-rim-border-strong: rgba(255, 255, 255, 0.24);
+    --lg-rim-shine-line: rgba(255, 255, 255, 0.22);
+    --lg-rim-shine-accent: rgba(255, 255, 255, 0.28);
+
+    --lg-card-shadow: 0 8px 28px rgba(0, 0, 0, 0.28), 0 1px 2px rgba(0, 0, 0, 0.2);
+    --lg-glass-shadow: 0 16px 40px rgba(0, 0, 0, 0.38);
+    --lg-glass-inset: inset 0 0.5px 0 var(--lg-rim-shine-line), inset 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+    --lg-field-inset: inset 0 1px 2px rgba(0, 0, 0, 0.24);
+
+    --surface-border: var(--lg-rim-border);
   }
 
   html[data-ui-theme="soft-glass"]:is([data-theme="light"], [data-theme-mode="light"]) {
     --lg-off: color-mix(in srgb, var(--slate-6) 78%, transparent);
     --lg-rim-shine: 1;
     --lg-sidebar-selection: color-mix(in srgb, var(--accent) 14%, transparent);
-    --lg-glass-panel: rgba(255, 255, 255, 0.56);
-    --surface-border: color-mix(in srgb, var(--slate-8) 30%, transparent);
+
+    --lg-canvas: color-mix(in srgb, var(--slate-3) 76%, var(--slate-2));
+    --lg-glass-panel: rgba(255, 255, 255, 0.48);
+    --lg-glass-nested: rgba(255, 255, 255, 0.36);
+    --lg-glass-field: rgba(255, 255, 255, 0.52);
+    --lg-glass-elevated: rgba(255, 255, 255, 0.68);
+    --lg-glass-hover: rgba(255, 255, 255, 0.74);
+
+    --lg-rim-border: rgba(255, 255, 255, 0.68);
+    --lg-rim-border-strong: rgba(255, 255, 255, 0.85);
+    --lg-rim-shine-line: rgba(255, 255, 255, 0.96);
+    --lg-rim-shine-accent: rgba(255, 255, 255, 0.36);
+
+    --lg-card-shadow: 0 8px 28px rgba(15, 23, 42, 0.08), 0 0 0 0.5px rgba(15, 23, 42, 0.08);
+    --lg-glass-shadow: 0 16px 40px rgba(15, 23, 42, 0.12), 0 0 0 0.5px rgba(15, 23, 42, 0.08);
+    --lg-glass-inset: inset 0 0.5px 0 var(--lg-rim-shine-line), inset 0 0 0 0.5px rgba(255, 255, 255, 0.55);
+    --lg-field-inset: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+
+    --surface-border: color-mix(in srgb, var(--slate-8) 32%, transparent);
   }
 
   * {
     box-sizing: border-box;
     border-color: var(--surface-border);
+  }
+
+  html {
+    background-color: var(--background);
+    accent-color: var(--accent);
   }
 
   html,
@@ -318,14 +375,31 @@
     overflow: hidden;
   }
 
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill,
+  textarea:-webkit-autofill:hover,
+  textarea:-webkit-autofill:focus {
+    -webkit-text-fill-color: var(--foreground);
+    -webkit-box-shadow: 0 0 0 1000px var(--background) inset;
+    box-shadow: 0 0 0 1000px var(--background) inset;
+    caret-color: var(--foreground);
+    transition: background-color 9999s ease-out 0s;
+  }
+
   html[data-lyrics-window="true"],
   html[data-lyrics-window="true"] body,
   html[data-lyrics-window="true"] #root {
     background: transparent !important;
   }
 
+  html[data-ui-theme="soft-glass"]:not([data-lyrics-window="true"]),
   html[data-ui-theme="soft-glass"]:not([data-lyrics-window="true"]) body {
-    background-color: transparent;
+    background-color: var(--lg-canvas);
+  }
+
+  html[data-ui-theme="soft-glass"]:not([data-lyrics-window="true"]) body {
     position: relative;
     isolation: isolate;
   }
@@ -395,25 +469,24 @@
   }
 }
 
-.lyrics-line--active {
-  --lyric-active-ink: var(--foreground);
-  color: var(--lyric-active-ink);
-}
-
-.lyrics-line--inactive {
-  color: color-mix(in oklab, var(--foreground) 46%, transparent);
-}
-
-.lyrics-line--inactive:hover {
-  color: color-mix(in oklab, var(--foreground) 82%, transparent);
-}
-
-/* Original Soqaro immersive / room lyrics / desktop lyrics utility classes */
+/* Original Soqaro immersive / room lyrics / player adaptive utilities */
 .hide-scrollbar {
   scrollbar-width: none;
 }
 .hide-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+.player-scrubber-track {
+  background-color: color-mix(in oklab, var(--foreground) 14%, transparent);
+}
+
+.immersive-icon-btn:hover:not(:disabled) {
+  background-color: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+
+.immersive-play-button {
+  color: #ffffff !important;
 }
 
 .room-lyrics-line--active {
@@ -473,6 +546,7 @@
 
 .room-lyrics-offset-group {
   border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
+  background-color: color-mix(in oklab, var(--foreground) 6%, transparent);
 }
 
 .immersive-drag-handle {
@@ -499,6 +573,67 @@
   background-color: color-mix(in oklab, var(--foreground) 14%, transparent);
 }
 
+/* Light-mode player, popover, queue, immersive & mini-player overrides
+   (1:1 aligned with original Soqaro; soft-glass keeps translucent Glass shell) */
+html:not([data-ui-theme="soft-glass"]):is([data-theme="light"], [data-theme-mode="light"]) [data-testid="bottom-player"] {
+  background-color: var(--background-secondary) !important;
+  border-color: var(--surface-border) !important;
+  color: var(--foreground);
+  box-shadow: 0 -2px 16px rgba(15, 23, 42, 0.06);
+}
+
+html:not([data-ui-theme="soft-glass"]):is([data-theme="light"], [data-theme-mode="light"]) [data-testid="mini-player-overlay"] {
+  background-color: var(--background-secondary) !important;
+  border-color: var(--surface-border) !important;
+  color: var(--foreground);
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.16);
+}
+
+:is(html[data-theme="light"], html[data-theme-mode="light"]) [data-testid="mini-player-overlay"] [data-player-header] {
+  border-color: var(--surface-border) !important;
+}
+
+/* The mini-player cover area remains a dark image-backed surface in either theme */
+:is(html[data-theme="light"], html[data-theme-mode="light"]) [data-testid="mini-player-cover"] [class~="text-white"],
+:is(html[data-theme="light"], html[data-theme-mode="light"]) [data-testid="mini-player-cover"] [class*="text-white/"] {
+  color: rgba(255, 255, 255, 0.92) !important;
+}
+
+[data-testid="mini-player-cover"] [data-slider-thumb] {
+  background-color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+:is(html[data-theme="light"], html[data-theme-mode="light"]) .light-popover-surface,
+:is(html[data-theme="light"], html[data-theme-mode="light"]) .light-player-queue {
+  background-color: var(--background-secondary);
+  border-color: var(--surface-border);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.14);
+}
+
+:is(html[data-theme="light"], html[data-theme-mode="light"]) .immersive-player-overlay {
+  background-color: var(--background) !important;
+  color: var(--foreground);
+}
+
+:is(html[data-theme="light"], html[data-theme-mode="light"]) .immersive-player-overlay [data-immersive-wash] {
+  background: linear-gradient(
+    112deg,
+    var(--background) 0%,
+    color-mix(in srgb, var(--background-secondary) 72%, var(--background)) 52%,
+    var(--background-secondary) 100%
+  ) !important;
+}
+
+:is(html[data-theme="light"], html[data-theme-mode="light"]) .immersive-player-overlay [data-immersive-accent] {
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--accent) 10%, transparent),
+    transparent 46%,
+    var(--surface-border)
+  ) !important;
+}
+
 /* Keep desktop floating lyrics strictly high-contrast white even in light host theme */
 :is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface,
 :is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class~="text-white"] {
@@ -513,19 +648,128 @@
   border-color: rgba(255, 255, 255, 0.16) !important;
 }
 
-:is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class~="border-white/35"] {
-  border-color: rgba(255, 255, 255, 0.35) !important;
-}
-
 :is(html[data-theme="light"], html[data-theme-mode="light"]) .desktop-lyrics-surface [class~="bg-white"] {
   background-color: #ffffff !important;
   color: #111113 !important;
 }
 
-/* Immersive player always uses dark backdrop palette so text stays crisp white */
-.immersive-player-overlay {
-  --foreground: #ecedee;
-  --foreground-muted: #9ba1a6;
+/* Soft Glass UI theme harmonization for non-Glisse surfaces (1:1 with original Soqaro) */
+@layer utilities {
+  html[data-ui-theme="soft-glass"] .app-sidebar__nav-item,
+  html[data-ui-theme="soft-glass"] .app-sidebar__footer-control {
+    corner-shape: var(--lg-corner-shape);
+    transition: background-color 250ms ease-out, color 250ms ease-out, box-shadow 250ms ease-out;
+  }
+
+  html[data-ui-theme="soft-glass"] .app-sidebar__nav-item--active {
+    background: var(--lg-sidebar-selection);
+    box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--accent) 36%, var(--lg-rim-border)), var(--lg-glass-inset);
+  }
+
+  html[data-ui-theme="soft-glass"] [data-testid="mini-player-overlay"]:not([data-glisse-surface]) {
+    background: var(--lg-glass-elevated) !important;
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
+    border-color: var(--lg-rim-border-strong) !important;
+    box-shadow: var(--lg-glass-inset), var(--lg-glass-shadow) !important;
+    corner-shape: var(--lg-corner-shape);
+  }
+
+  html[data-ui-theme="soft-glass"] :is(
+    [class~="bg-background-secondary"],
+    [class~="bg-background-secondary/95"],
+    [class~="bg-surface"],
+    [class~="bg-surface/40"],
+    [class~="bg-surface/30"],
+    [class~="bg-surface-elevated"]
+  ):not([data-glisse-surface]):not(.app-sidebar):not([data-testid="bottom-player"]):not([data-testid="mini-player-overlay"]):not(.mobile-app-navigation):not([role="dialog"]):not([role="menu"]):not([aria-hidden="true"]):not(button):not(a):not(input):not(textarea):not(select) {
+    background-color: var(--lg-glass-panel);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    backdrop-filter: blur(18px) saturate(170%);
+    border-color: var(--lg-rim-border);
+    box-shadow: var(--lg-glass-inset), var(--lg-card-shadow);
+    corner-shape: var(--lg-corner-shape);
+  }
+
+  html[data-ui-theme="soft-glass"] :is(
+    [role="dialog"]:not([aria-label="沉浸式播放"]):not([data-glisse-surface]),
+    [role="menu"]:not([data-glisse-surface]),
+    .light-popover-surface:not([data-glisse-surface]),
+    [data-testid="player-queue-drawer"]:not([data-glisse-surface])
+  ) {
+    background-color: var(--lg-glass-elevated);
+    -webkit-backdrop-filter: blur(24px) saturate(185%);
+    backdrop-filter: blur(24px) saturate(185%);
+    border-width: 0.5px;
+    border-color: var(--lg-rim-border-strong);
+    box-shadow: var(--lg-glass-inset), var(--lg-glass-shadow);
+    corner-shape: var(--lg-corner-shape);
+  }
+
+  html[data-ui-theme="soft-glass"] [role="tablist"]:not([data-glisse-surface]) {
+    background-color: var(--lg-glass-panel);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    backdrop-filter: blur(18px) saturate(170%);
+    border-color: var(--lg-rim-border);
+    box-shadow: var(--lg-glass-inset), var(--lg-card-shadow);
+    corner-shape: var(--lg-corner-shape);
+  }
+
+  html[data-ui-theme="soft-glass"] :is(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([class~="bg-transparent"]),
+    textarea:not([class~="bg-transparent"]),
+    select:not([class~="bg-transparent"])
+  ) {
+    background-color: var(--lg-glass-field);
+    border-color: var(--lg-rim-border);
+    box-shadow: var(--lg-field-inset);
+    corner-shape: var(--lg-corner-shape);
+  }
+
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    html[data-ui-theme="soft-glass"] {
+      --lg-canvas: var(--background);
+      --lg-glass-panel: var(--background-secondary);
+      --lg-glass-nested: var(--surface);
+      --lg-glass-field: var(--surface);
+      --lg-glass-elevated: var(--background-secondary);
+      --lg-glass-hover: var(--surface-hover);
+      --lg-rim-border: var(--slate-6);
+      --lg-rim-border-strong: var(--slate-7);
+      --lg-rim-shine-line: transparent;
+      --lg-rim-shine-accent: transparent;
+      --lg-card-shadow: none;
+      --lg-field-inset: none;
+    }
+
+    html[data-ui-theme="soft-glass"] canvas[data-glisse-backdrop] {
+      display: none;
+    }
+
+    html[data-ui-theme="soft-glass"] :not([data-glisse-surface]) {
+      -webkit-backdrop-filter: none !important;
+      backdrop-filter: none !important;
+    }
+  }
+}
+
+/* Forced Colors Mode (Windows High Contrast) system fallbacks */
+@media (forced-colors: active) {
+  :root {
+    --background: Canvas;
+    --background-secondary: Canvas;
+    --foreground: CanvasText;
+    --foreground-muted: GrayText;
+    --surface: Canvas;
+    --surface-elevated: Canvas;
+    --surface-hover: Highlight;
+    --surface-active: Highlight;
+    --surface-border: ButtonBorder;
+    --accent: Highlight;
+    --accent-hover: Highlight;
+    --accent-subtle: Canvas;
+    --accent-muted: Highlight;
+  }
 }
 
 /* Original Soqaro collapsible sidebar + workspace offset + mobile nav */
@@ -588,4 +832,21 @@ html[data-reduce-motion="true"] *::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(0, 0, 0, 0.52);
+}
+
+.sync-room-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.5rem 0;
+  border-block-end: 1.5px solid var(--accent);
 }

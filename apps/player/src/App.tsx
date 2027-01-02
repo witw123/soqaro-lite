@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { isTauriRuntime } from "@/lib/bridge";
 import { applyThemeToDocument } from "@/lib/theme-profiles";
+import type { ThemePreference, UiTheme } from "@/lib/types";
 import { useAudioEngine } from "@/hooks/useAudioEngine";
 import { useLibraryStore } from "@/stores/library-store";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -8,6 +9,7 @@ import { SoftGlassBackdrop } from "@/components/SoftGlassSurface";
 import { AppSidebar, MobileAppNavigation, type NavKey } from "@/components/shell/AppSidebar";
 import { SearchView } from "@/components/SearchView";
 import { PlaylistsView } from "@/components/PlaylistsView";
+import { CloudPlaylistsView } from "@/components/CloudPlaylistsView";
 import { SyncRoomView } from "@/components/SyncRoomView";
 import { SettingsView } from "@/components/SettingsView";
 import { BottomPlayer } from "@/components/BottomPlayer";
@@ -33,6 +35,8 @@ function MainPlayerApp() {
 
   const theme = useSettingsStore((s) => s.theme);
   const uiTheme = useSettingsStore((s) => s.uiTheme);
+  const setTheme = useSettingsStore((s) => s.setTheme);
+  const setUiTheme = useSettingsStore((s) => s.setUiTheme);
   const hydrateSettings = useSettingsStore((s) => s.hydrate);
   const refreshLibrary = useLibraryStore((s) => s.refreshAll);
 
@@ -50,6 +54,19 @@ function MainPlayerApp() {
     mq.addEventListener("change", handler);
     return () => mq.removeEventListener("change", handler);
   }, [theme, uiTheme]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "soqaro-theme" && event.newValue) {
+        setTheme(event.newValue as ThemePreference);
+      } else if (event.key === "soqaro-ui-theme" && event.newValue) {
+        setUiTheme(event.newValue as UiTheme);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [setTheme, setUiTheme]);
 
   const handleQuickSearchFromPlaylists = (keyword: string) => {
     setPendingSearchQuery(keyword);
@@ -78,6 +95,9 @@ function MainPlayerApp() {
               onQuickSearch={handleQuickSearchFromPlaylists}
             />
           ) : null}
+          {nav === "cloud" && isDesktop ? (
+            <CloudPlaylistsView controller={controller} />
+          ) : null}
           {nav === "search" ? (
             <SearchView
               controller={controller}
@@ -85,7 +105,12 @@ function MainPlayerApp() {
               onConsumedInitialQuery={() => setPendingSearchQuery("")}
             />
           ) : null}
-          {nav === "sync" ? <SyncRoomView controller={controller} /> : null}
+          {nav === "sync" ? (
+            <SyncRoomView
+              controller={controller}
+              onGoSearch={() => setNav("search")}
+            />
+          ) : null}
           {nav === "settings" ? <SettingsView /> : null}
         </div>
       </main>

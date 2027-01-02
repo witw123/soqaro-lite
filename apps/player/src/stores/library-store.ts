@@ -17,7 +17,10 @@ interface LibraryState {
   loading: boolean;
   refreshAll: () => Promise<void>;
   refreshAccounts: () => Promise<void>;
-  refreshProviderPlaylists: (provider: "netease" | "qqmusic") => Promise<void>;
+  refreshProviderPlaylists: (
+    provider: "netease" | "qqmusic",
+    options?: { throwOnError?: boolean }
+  ) => Promise<ProviderPlaylistSummary[]>;
   createPlaylist: (title: string, description?: string) => Promise<LocalPlaylist>;
   deletePlaylist: (playlistId: string) => Promise<void>;
   addTracksToPlaylist: (playlistId: string, tracks: TrackItem[]) => Promise<void>;
@@ -86,15 +89,17 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     else set((s) => ({ providerPlaylists: { ...s.providerPlaylists, qqmusic: [] } }));
   },
 
-  async refreshProviderPlaylists(provider) {
-    if (!playerBridge.isDesktop()) return;
+  async refreshProviderPlaylists(provider, options) {
+    if (!playerBridge.isDesktop()) return [];
     try {
       const list = await playerBridge.listProviderPlaylists(provider);
       set((s) => ({
         providerPlaylists: { ...s.providerPlaylists, [provider]: list }
       }));
-    } catch {
-      // keep existing
+      return list;
+    } catch (err) {
+      if (options?.throwOnError) throw err;
+      return get().providerPlaylists[provider];
     }
   },
 

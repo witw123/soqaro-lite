@@ -10,9 +10,9 @@ import { TrackTable, type TrackTableRow } from "./library/TrackTable";
 import { getArtworkSourceUrl } from "./player/artwork-colors";
 
 const PROVIDERS: ReadonlyArray<{ id: MusicProvider; label: string; dotColor: string }> = [
-  { id: "netease", label: "网易云音乐", dotColor: "#e5484d" },
-  { id: "qqmusic", label: "QQ 音乐", dotColor: "#30a46c" },
-  { id: "bilibili", label: "哔哩哔哩", dotColor: "#f472b6" }
+  { id: "netease", label: "网易云音乐", dotColor: "var(--red-9)" },
+  { id: "qqmusic", label: "QQ 音乐", dotColor: "var(--green-9)" },
+  { id: "bilibili", label: "哔哩哔哩", dotColor: "var(--pink-9)" }
 ];
 
 export function SearchView({

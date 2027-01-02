@@ -22,8 +22,8 @@ export function PlaybackModeButton({
   mode,
   onCycle,
   disabled = false,
-  accentColor = "rgb(0 148 255)",
-  accentSoft = "rgba(0, 148, 255, 0.16)"
+  accentColor = "var(--accent)",
+  accentSoft = "var(--accent-subtle)"
 }: {
   mode: PlayMode;
   onCycle: () => void;
@@ -56,8 +56,8 @@ export function PlaybackModeButton({
 export function FavoriteHeartButton({
   isFavorite,
   onToggle,
-  accentColor = "rgb(0 148 255)",
-  accentSoft = "rgba(0, 148, 255, 0.16)",
+  accentColor = "var(--accent)",
+  accentSoft = "var(--accent-subtle)",
   size = "default",
   className = ""
 }: {
@@ -94,8 +94,8 @@ export function LyricsToggleButton({
   isOpen,
   onToggle,
   disabled = false,
-  accentColor = "rgb(0 148 255)",
-  accentSoft = "rgba(0, 148, 255, 0.16)"
+  accentColor = "var(--accent)",
+  accentSoft = "var(--accent-subtle)"
 }: {
   isOpen: boolean;
   onToggle: () => void;
@@ -139,8 +139,8 @@ export function VolumeControl({
   volume,
   muted,
   onChange,
-  accentColor = "rgb(0 148 255)",
-  accentSoft = "rgba(0, 148, 255, 0.16)"
+  accentColor = "var(--accent)",
+  accentSoft = "var(--accent-subtle)"
 }: {
   volume: number;
   muted: boolean;
@@ -181,7 +181,7 @@ export function VolumeControl({
           side="top"
           align="center"
           sideOffset={8}
-          className="z-[95] flex h-[9.25rem] w-14 flex-col items-center rounded-2xl border border-surface-border bg-background-secondary p-2.5 shadow-lg backdrop-blur-xl outline-none"
+          className="light-popover-surface z-[95] flex h-[9.25rem] w-14 flex-col items-center rounded-2xl border border-surface-border bg-background-secondary p-2.5 shadow-lg backdrop-blur-xl outline-none"
         >
           <div className="relative h-24 w-5 shrink-0">
             <div className="absolute left-1/2 top-0 h-full w-1.5 -translate-x-1/2 overflow-hidden rounded-full bg-surface-active">
@@ -195,7 +195,7 @@ export function VolumeControl({
             </div>
             <div
               aria-hidden="true"
-              className="absolute left-1/2 h-4 w-4 -translate-x-1/2 translate-y-1/2 rounded-full border border-white/20 bg-foreground shadow-[0_3px_9px_rgba(0,0,0,0.35)] transition-[bottom] duration-150"
+              className="absolute left-1/2 h-4 w-4 -translate-x-1/2 translate-y-1/2 rounded-full border border-surface-border bg-foreground shadow-sm transition-[bottom] duration-150"
               style={{ bottom: `${percentage}%` }}
             />
             <input
@@ -235,8 +235,8 @@ export function QualityBadge({
   variant = "default",
   popoverPlacement = "right",
   className = "",
-  accentColor = "rgb(0 148 255)",
-  accentSoft = "rgba(0, 148, 255, 0.16)"
+  accentColor = "var(--accent)",
+  accentSoft = "var(--accent-subtle)"
 }: {
   canAdjust?: boolean;
   fallbackLabel?: string | null;
@@ -322,7 +322,7 @@ export function QualityBadge({
           side="top"
           align={popoverPlacement === "center" ? "center" : "end"}
           sideOffset={8}
-          className="z-[95] w-52 rounded-xl border border-surface-border bg-background-secondary p-1.5 shadow-lg outline-none"
+          className="light-popover-surface z-[95] w-52 rounded-xl border border-surface-border bg-background-secondary p-1.5 shadow-lg outline-none"
         >
           <div className="flex items-center justify-between px-2 py-1 text-xs text-foreground-muted">
             <span className="font-medium">音质偏好</span>
@@ -482,7 +482,7 @@ export function TopEdgeScrubber({
         }
       }}
     >
-      <div className="absolute inset-x-0 top-1.5 h-[2px] bg-white/10 transition-[height,top] duration-150 group-hover/scrubber:top-[4.5px] group-hover/scrubber:h-[3.5px]">
+      <div className="player-scrubber-track absolute inset-x-0 top-1.5 h-[2px] transition-[height,top] duration-150 group-hover/scrubber:top-[4.5px] group-hover/scrubber:h-[3.5px]">
         <div
           className="relative h-full transition-[width] duration-75"
           style={{
@@ -491,7 +491,7 @@ export function TopEdgeScrubber({
           }}
         >
           <div
-            className={`absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,0.5)] transition-all duration-150 ${
+            className={`absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 rounded-full border-[0.5px] border-surface-border bg-foreground shadow-sm transition-all duration-150 ${
               isHovering || isDragging
                 ? "h-3 w-3 opacity-100 scale-100"
                 : "h-2 w-2 opacity-0 scale-75 pointer-events-none"
@@ -517,8 +517,8 @@ export function TopEdgeScrubber({
 export function ImmersiveToggleButton({
   isOpen,
   onToggle,
-  accentColor = "rgb(0 148 255)",
-  accentSoft = "rgba(0, 148, 255, 0.16)"
+  accentColor = "var(--accent)",
+  accentSoft = "var(--accent-subtle)"
 }: {
   isOpen: boolean;
   onToggle: () => void;
@@ -562,8 +562,8 @@ export function ImmersiveToggleButton({
 export function MiniPlayerToggleButton({
   isOpen,
   onToggle,
-  accentColor = "rgb(0 148 255)",
-  accentSoft = "rgba(0, 148, 255, 0.16)"
+  accentColor = "var(--accent)",
+  accentSoft = "var(--accent-subtle)"
 }: {
   isOpen: boolean;
   onToggle: () => void;

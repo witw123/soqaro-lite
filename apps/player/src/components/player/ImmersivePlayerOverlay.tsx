@@ -223,6 +223,7 @@ export function ImmersivePlayerOverlay({
 
       <div
         aria-hidden="true"
+        data-immersive-wash="true"
         className="pointer-events-none absolute inset-0 z-0 backdrop-blur-3xl"
         style={{
           background: `linear-gradient(112deg, ${artworkPalette.background} 0%, rgba(0, 0, 0, 0.58) 52%, ${artworkPalette.surface} 100%)`
@@ -230,6 +231,7 @@ export function ImmersivePlayerOverlay({
       />
       <div
         aria-hidden="true"
+        data-immersive-accent="true"
         className="pointer-events-none absolute inset-0 z-0 opacity-70"
         style={{
           background: `linear-gradient(145deg, ${artworkPalette.accentSoft}, transparent 46%, ${artworkPalette.border})`
@@ -241,7 +243,7 @@ export function ImmersivePlayerOverlay({
         <header className="flex h-10 shrink-0 items-center justify-center">
           <button
             aria-label="退出沉浸式播放"
-            className="inline-flex h-9 w-24 items-center justify-center rounded-full hover:bg-white/10 active:scale-95 cursor-pointer"
+            className="immersive-icon-btn inline-flex h-9 w-24 items-center justify-center rounded-full active:scale-95 cursor-pointer"
             onClick={onClose}
             type="button"
           >
@@ -275,10 +277,10 @@ export function ImmersivePlayerOverlay({
                 </button>
                 <div className="mt-[clamp(1.5rem,4vh,2.5rem)] flex w-full items-start gap-3">
                   <div className="min-w-0 flex-1 text-left">
-                    <h1 className="truncate text-xl font-semibold text-white">
+                    <h1 className="truncate text-xl font-semibold text-foreground">
                       {currentTrack?.title ?? "等待选择歌曲"}
                     </h1>
-                    <p className="mt-1 truncate text-sm text-white/70">
+                    <p className="mt-1 truncate text-sm text-foreground-muted">
                       {currentTrack?.artist ?? "从曲库中选择一首歌曲"}
                     </p>
                   </div>
@@ -317,10 +319,10 @@ export function ImmersivePlayerOverlay({
                   >
                     <SquareAlbumCover artworkUrl={artworkUrl} className="h-11 w-11 shrink-0 rounded-md" />
                     <span className="min-w-0">
-                      <span className="block truncate text-sm font-semibold text-white">
+                      <span className="block truncate text-sm font-semibold text-foreground">
                         {currentTrack?.title ?? "等待选择歌曲"}
                       </span>
-                      <span className="mt-0.5 block truncate text-xs text-white/70">
+                      <span className="mt-0.5 block truncate text-xs text-foreground-muted">
                         {currentTrack?.artist ?? "从曲库中选择一首歌曲"}
                       </span>
                     </span>
@@ -378,7 +380,7 @@ export function ImmersivePlayerOverlay({
             </TransportButton>
             <button
               aria-label={isPlaying ? "暂停" : "播放"}
-              className="inline-flex h-12 w-12 items-center justify-center rounded-full shadow-sm transition-transform duration-250 ease-out active:scale-95 disabled:opacity-40 cursor-pointer"
+              className="immersive-play-button inline-flex h-12 w-12 items-center justify-center rounded-full shadow-sm transition-transform duration-250 ease-out active:scale-95 disabled:opacity-40 cursor-pointer"
               disabled={controlsDisabled}
               onClick={onTogglePlay}
               style={{ backgroundColor: artworkPalette.accent, color: "#ffffff" }}
@@ -418,10 +420,10 @@ export function ImmersivePlayerOverlay({
             <button
               aria-label={mobileView === "lyrics" ? "返回封面" : "歌词"}
               aria-pressed={mobileView === "lyrics"}
-              className={`inline-flex h-10 w-10 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+              className={`immersive-icon-btn inline-flex h-10 w-10 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                 mobileView === "lyrics"
                   ? "immersive-footer-btn--active text-foreground"
-                  : "text-foreground-muted hover:bg-white/10 hover:text-foreground"
+                  : "text-foreground-muted hover:text-foreground"
               }`}
               onClick={() => setMobileView(mobileView === "lyrics" ? "artwork" : "lyrics")}
               type="button"
@@ -435,7 +437,7 @@ export function ImmersivePlayerOverlay({
             </button>
             <button
               aria-label="播放顺序"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-foreground-muted hover:bg-white/10 hover:text-foreground cursor-pointer"
+              className="immersive-icon-btn inline-flex h-10 w-10 items-center justify-center rounded-xl text-foreground-muted hover:text-foreground cursor-pointer"
               onClick={onCycleMode}
               type="button"
             >
@@ -461,7 +463,7 @@ export function ImmersivePlayerOverlay({
         aria-label="退出沉浸式播放"
         title="退出沉浸式播放"
         onClick={onClose}
-        className="absolute left-4 top-4 z-[60] hidden h-10 w-10 items-center justify-center rounded-full bg-transparent text-white/75 backdrop-blur-md transition-[background-color,color,transform] duration-200 hover:bg-white/10 active:scale-95 cursor-pointer md:inline-flex"
+        className="light-overlay-control immersive-icon-btn absolute left-4 top-4 z-[60] hidden h-10 w-10 items-center justify-center rounded-full bg-transparent text-foreground-muted backdrop-blur-md transition-[background-color,color,transform] duration-200 active:scale-95 cursor-pointer md:inline-flex"
         style={{ color: artworkPalette.accent }}
       >
         <svg aria-hidden="true" fill="none" height="20" viewBox="0 0 24 24" width="20" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8">
@@ -483,15 +485,15 @@ export function ImmersivePlayerOverlay({
 
             <div className="mt-5 flex items-start gap-3">
               <div className="min-w-0 flex-1">
-                <h1 className="truncate text-xl sm:text-2xl font-semibold tracking-tight text-white leading-snug">
+                <h1 className="truncate text-xl sm:text-2xl font-semibold tracking-tight text-foreground leading-snug">
                   {currentTrack?.title ?? "等待选择歌曲"}
                 </h1>
-                <div className="mt-1 flex items-center gap-2 truncate text-xs sm:text-sm text-white/70">
+                <div className="mt-1 flex items-center gap-2 truncate text-xs sm:text-sm text-foreground-muted">
                   <span className="truncate">
                     {currentTrack?.artist ?? "从曲库中选择一首歌曲"}
                   </span>
                   {currentTrack?.album ? (
-                    <span className="truncate text-white/50">{currentTrack.album}</span>
+                    <span className="truncate opacity-75">{currentTrack.album}</span>
                   ) : null}
                 </div>
               </div>
@@ -529,7 +531,7 @@ export function ImmersivePlayerOverlay({
             <div className="mt-4 flex items-center justify-center gap-3">
               <button
                 aria-label="切换播放模式"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-foreground-muted hover:bg-white/10 hover:text-foreground cursor-pointer"
+                className="immersive-icon-btn inline-flex h-9 w-9 items-center justify-center rounded-lg text-foreground-muted hover:text-foreground cursor-pointer"
                 onClick={onCycleMode}
                 type="button"
               >
@@ -542,7 +544,7 @@ export function ImmersivePlayerOverlay({
               </TransportButton>
               <button
                 aria-label={isPlaying ? "暂停" : "播放"}
-                className="inline-flex h-10 w-10 items-center justify-center rounded-full shadow-sm transition-transform duration-250 ease-out active:scale-95 disabled:opacity-40 cursor-pointer"
+                className="immersive-play-button inline-flex h-10 w-10 items-center justify-center rounded-full shadow-sm transition-transform duration-250 ease-out active:scale-95 disabled:opacity-40 cursor-pointer"
                 disabled={controlsDisabled}
                 onClick={onTogglePlay}
                 style={{ backgroundColor: artworkPalette.accent, color: "#ffffff" }}
@@ -672,7 +674,7 @@ function TransportButton({
   return (
     <button
       aria-label={ariaLabel}
-      className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-foreground transition-colors duration-250 ease-out hover:bg-white/10 active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
+      className="immersive-icon-btn inline-flex h-9 w-9 items-center justify-center rounded-lg text-foreground transition-colors duration-250 ease-out active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 cursor-pointer"
       disabled={disabled}
       onClick={onClick}
       title={ariaLabel}

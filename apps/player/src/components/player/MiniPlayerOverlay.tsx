@@ -74,11 +74,26 @@ export function MiniPlayerOverlay({
       pipDocument.head.appendChild(baseStyle);
     }
     const syncTheme = () => {
-      pipDocument.documentElement.dataset.theme = document.documentElement.dataset.theme ?? "dark";
+      const root = document.documentElement;
+      const pipRoot = pipDocument.documentElement;
+      pipRoot.dataset.theme = root.dataset.theme ?? "dark";
+      pipRoot.dataset.themeMode = root.dataset.themeMode ?? "dark";
+      pipRoot.dataset.uiTheme = root.dataset.uiTheme ?? "default";
+      const hostMeta = document.querySelector('meta[name="color-scheme"]');
+      let pipMeta = pipDocument.querySelector('meta[name="color-scheme"]');
+      if (!pipMeta) {
+        pipMeta = pipDocument.createElement("meta");
+        pipMeta.setAttribute("name", "color-scheme");
+        pipDocument.head.appendChild(pipMeta);
+      }
+      pipMeta.setAttribute("content", hostMeta?.getAttribute("content") ?? "light dark");
     };
     syncTheme();
     const obs = new MutationObserver(syncTheme);
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-theme-mode", "data-ui-theme"]
+    });
     const onPageHide = () => onClose();
     pipWindow.addEventListener("pagehide", onPageHide);
     return () => {
@@ -144,8 +159,9 @@ export function MiniPlayerOverlay({
     <section
       ref={panelRef}
       aria-label="迷你播放器"
+      data-testid="mini-player-overlay"
       role="dialog"
-      className={`fixed z-[75] text-white ${
+      className={`fixed z-[75] text-foreground ${
         pipWindow
           ? "inset-0 h-full w-full overflow-hidden rounded-none border-0"
           : `w-[min(440px,calc(100dvw-1.5rem))] overflow-hidden rounded-xl border shadow-2xl ${
@@ -160,6 +176,7 @@ export function MiniPlayerOverlay({
     >
       {!pipWindow ? (
         <div
+          data-player-header="true"
           className="flex h-12 cursor-grab touch-none items-center gap-2 border-b px-4 active:cursor-grabbing"
           style={{ borderColor: palette.border }}
           onPointerCancel={stopDragging}
@@ -167,10 +184,10 @@ export function MiniPlayerOverlay({
           onPointerMove={handlePointerMove}
           onPointerUp={stopDragging}
         >
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-white">迷你播放器</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">迷你播放器</span>
           <button
             aria-label="打开沉浸式播放"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
+            className="light-overlay-control immersive-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-lg text-foreground-muted hover:text-foreground cursor-pointer"
             onClick={onOpenImmersive}
             type="button"
           >
@@ -183,7 +200,7 @@ export function MiniPlayerOverlay({
           </button>
           <button
             aria-label="关闭迷你播放器"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white cursor-pointer"
+            className="light-overlay-control immersive-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-lg text-foreground-muted hover:text-foreground cursor-pointer"
             onClick={onClose}
             type="button"
           >
@@ -197,7 +214,8 @@ export function MiniPlayerOverlay({
 
       <div className={pipWindow ? "flex h-full min-h-0 flex-col p-2.5" : "p-2.5"}>
         <div
-          className={`group relative overflow-hidden rounded-xl border border-white/10 ${
+          data-testid="mini-player-cover"
+          className={`group relative overflow-hidden rounded-xl border border-surface-border ${
             pipWindow ? "min-h-0 flex-1" : "aspect-[1.25] shrink-0"
           }`}
           style={{ backgroundColor: artworkSource ? palette.accent : palette.background }}
@@ -266,8 +284,8 @@ export function MiniPlayerOverlay({
         </div>
 
         <div className="px-2 pb-1 pt-2.5">
-          <h2 className="truncate text-base font-semibold text-white">{title}</h2>
-          <p className="mt-0.5 truncate text-xs text-white/65">{artist}</p>
+          <h2 className="truncate text-base font-semibold text-foreground">{title}</h2>
+          <p className="mt-0.5 truncate text-xs text-foreground-muted">{artist}</p>
         </div>
       </div>
     </section>

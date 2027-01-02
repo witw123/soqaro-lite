@@ -200,6 +200,7 @@ export function BottomPlayer({ controller }: { controller: UnifiedAudioControlle
         className={footerClassName}
         style={isSoftGlass ? undefined : playerSurfaceStyle}
         data-testid="bottom-player"
+        data-mobile-variant="compact"
       >
         {errorMessage ? (
           <div
@@ -234,7 +235,7 @@ export function BottomPlayer({ controller }: { controller: UnifiedAudioControlle
               }
             }}
           >
-            <div className="absolute -top-1 left-1/2 -translate-x-1/2 h-0.5 w-7 rounded-full bg-white/20 opacity-70 pointer-events-none" />
+            <div className="immersive-drag-handle absolute -top-1 left-1/2 -translate-x-1/2 h-0.5 w-7 rounded-full opacity-70 pointer-events-none" />
             <div className="flex h-12 items-center gap-2.5 px-1">
               <button
                 aria-label="打开播放详情"
@@ -259,8 +260,8 @@ export function BottomPlayer({ controller }: { controller: UnifiedAudioControlle
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   aria-label={controller.activeIsPlaying ? "暂停" : "播放"}
-                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white shadow-sm active:scale-90 disabled:opacity-40 cursor-pointer"
-                  style={{ backgroundColor: artworkPalette.accent || "var(--accent)" }}
+                  className="immersive-play-button inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white shadow-sm active:scale-90 disabled:opacity-40 cursor-pointer"
+                  style={{ backgroundColor: artworkPalette.accent || "var(--accent)", color: "#ffffff" }}
                   disabled={!track}
                   onClick={controller.togglePlayPause}
                   type="button"
@@ -392,8 +393,8 @@ export function BottomPlayer({ controller }: { controller: UnifiedAudioControlle
               </button>
 
               <button
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white shadow-md outline-none transition-transform hover:scale-105 active:scale-95 disabled:opacity-50 cursor-pointer"
-                style={{ backgroundColor: artworkPalette.accent || "var(--accent)" }}
+                className="immersive-play-button inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-white shadow-md outline-none transition-transform hover:scale-105 active:scale-95 disabled:opacity-50 cursor-pointer"
+                style={{ backgroundColor: artworkPalette.accent || "var(--accent)", color: "#ffffff" }}
                 disabled={!track}
                 onClick={controller.togglePlayPause}
                 title={controller.activeIsPlaying ? "暂停" : "播放"}

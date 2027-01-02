@@ -33,7 +33,8 @@ import {
   UI_THEME_OPTIONS,
   getThemeLabel,
   isLightTheme,
-  resolveTheme
+  useResolvedTheme,
+  useSystemPrefersLight
 } from "@/lib/theme-profiles";
 import { useLibraryStore } from "@/stores/library-store";
 import { usePlayerStore } from "@/stores/player-store";
@@ -123,8 +124,10 @@ export function SettingsView() {
   const [storage, setStorage] = useState<StorageBreakdown | null>(null);
   const [loadingStorage, setLoadingStorage] = useState(false);
 
-  const resolvedSystemMode = isLightTheme(resolveTheme("system")) ? "浅色" : "深色";
-  const currentMode = isLightTheme(resolveTheme(theme)) ? "light" : "dark";
+  const systemPrefersLight = useSystemPrefersLight();
+  const resolvedTheme = useResolvedTheme(theme);
+  const resolvedSystemMode = systemPrefersLight ? "浅色" : "深色";
+  const currentMode = isLightTheme(resolvedTheme) ? "light" : "dark";
 
   const refreshStorage = useCallback(async () => {
     if (!isDesktop) return;
@@ -159,7 +162,7 @@ export function SettingsView() {
   const isPortableMode = Boolean(storage?.dataDir && /[/\\]data$/i.test(storage.dataDir));
 
   const items = useMemo<SettingItemDef[]>(() => {
-    const activeColorProfile = THEME_PROFILES[resolveTheme(theme)];
+    const activeColorProfile = THEME_PROFILES[resolvedTheme];
     const preview = activeColorProfile.preview;
     const isLightPreview = activeColorProfile.mode === "light";
 
@@ -754,6 +757,7 @@ export function SettingsView() {
     refreshAccounts,
     refreshStorage,
     resolvedSystemMode,
+    resolvedTheme,
     setDesktopLyricsOpen,
     setDisableArtworkColor,
     setPlayerStyle,
@@ -1144,7 +1148,7 @@ function ProviderAccountCard({
 
       {qr ? (
         <div className="flex flex-col items-center gap-2 pt-1">
-          <div className="rounded-lg bg-white p-2">
+          <div className="rounded-lg border-[0.5px] border-surface-border bg-white p-2">
             {qr.qrImageDataUrl ? (
               <img src={qr.qrImageDataUrl} alt="登录二维码" className="h-32 w-32" />
             ) : qr.qrUrl ? (

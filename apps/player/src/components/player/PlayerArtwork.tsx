@@ -81,7 +81,7 @@ export function VinylBadge({
     return (
       <SquareAlbumCover
         artworkUrl={artworkUrl}
-        className={`${shellSize} shrink-0 rounded-md shadow-sm border border-white/10`}
+        className={`${shellSize} shrink-0 rounded-md shadow-sm border border-surface-border`}
       />
     );
   }

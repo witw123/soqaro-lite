@@ -17,8 +17,8 @@ export type PlayerQueuePlacement = "default" | "immersive-desktop" | "bottom-she
 
 export function PlayerQueueDrawer({
   items,
-  accentColor = "rgb(0 148 255)",
-  accentSoft = "rgba(0, 148, 255, 0.16)",
+  accentColor = "var(--accent)",
+  accentSoft = "var(--accent-subtle)",
   compactMobile = false,
   placement = compactMobile ? "bottom-sheet" : "default",
   onPlayItem,
@@ -59,14 +59,14 @@ export function PlayerQueueDrawer({
   const isBottomSheet = placement === "bottom-sheet";
 
   const buttonClasses = isImmersiveDesktop
-    ? `relative inline-flex h-9 items-center justify-center gap-1 rounded-xl px-2 transition-colors duration-250 ease-out hover:bg-white/10 hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
-        isOpen ? "bg-white/15 text-foreground" : "text-foreground-muted"
+    ? `immersive-icon-btn relative inline-flex h-9 items-center justify-center gap-1 rounded-xl px-2 transition-colors duration-250 ease-out hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+        isOpen ? "immersive-footer-btn--active text-foreground" : "text-foreground-muted"
       }`
     : compactMobile
-      ? `relative inline-flex h-10 shrink-0 items-center justify-center gap-1 rounded-xl px-2.5 transition-colors duration-250 ease-out active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+      ? `immersive-icon-btn relative inline-flex h-10 shrink-0 items-center justify-center gap-1 rounded-xl px-2.5 transition-colors duration-250 ease-out active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
           isOpen
-            ? "bg-white/15 text-foreground"
-            : "text-foreground-muted hover:bg-white/10 hover:text-foreground"
+            ? "immersive-footer-btn--active text-foreground"
+            : "text-foreground-muted hover:text-foreground"
         }`
       : `relative inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-full px-2 text-foreground-muted transition-colors duration-250 ease-out hover:text-[var(--hover-color)] hover:bg-[var(--hover-bg)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
           isOpen ? "bg-[var(--hover-bg)] text-[var(--hover-color)]" : ""
@@ -124,12 +124,13 @@ export function PlayerQueueDrawer({
 
           <aside
             aria-label="播放队列"
+            data-testid="player-queue-drawer"
             className={
               isImmersiveDesktop
-                ? "fixed bottom-10 right-6 lg:right-10 xl:right-14 z-[90] flex max-h-[min(calc(72*var(--app-dvh)),560px)] w-[min(460px,calc(100dvw-3rem))] flex-col overflow-hidden rounded-2xl border border-surface-border bg-background-secondary text-foreground shadow-2xl animate-slide-up origin-bottom-right"
+                ? "light-player-queue fixed bottom-10 right-6 lg:right-10 xl:right-14 z-[90] flex max-h-[min(calc(72*var(--app-dvh)),560px)] w-[min(460px,calc(100dvw-3rem))] flex-col overflow-hidden rounded-2xl border border-surface-border bg-background-secondary text-foreground shadow-2xl animate-slide-up origin-bottom-right"
                 : isBottomSheet
-                  ? "fixed inset-x-0 bottom-0 top-auto z-[100] mb-0 flex w-full max-h-[calc(75*var(--app-dvh))] flex-col overflow-hidden rounded-t-2xl border-t border-surface-border bg-background-secondary text-foreground shadow-2xl animate-slide-up pb-[calc(0.5rem+var(--safe-area-bottom))]"
-                  : "fixed bottom-[4.5rem] right-4 z-[90] flex max-h-[calc(60*var(--app-dvh))] w-[min(460px,calc(100dvw-1.5rem))] flex-col overflow-hidden rounded-xl border border-surface-border bg-background-secondary text-foreground shadow-2xl animate-slide-up origin-bottom-right max-sm:inset-x-0 max-sm:bottom-0 max-sm:right-0 max-sm:w-full max-sm:max-h-[calc(75*var(--app-dvh))] max-sm:rounded-b-none max-sm:rounded-t-2xl max-sm:pb-[calc(0.5rem+var(--safe-area-bottom))]"
+                  ? "light-player-queue fixed inset-x-0 bottom-0 top-auto z-[100] mb-0 flex w-full max-h-[calc(75*var(--app-dvh))] flex-col overflow-hidden rounded-t-2xl border-t border-surface-border bg-background-secondary text-foreground shadow-2xl animate-slide-up pb-[calc(0.5rem+var(--safe-area-bottom))]"
+                  : "light-player-queue fixed bottom-[4.5rem] right-4 z-[90] flex max-h-[calc(60*var(--app-dvh))] w-[min(460px,calc(100dvw-1.5rem))] flex-col overflow-hidden rounded-xl border border-surface-border bg-background-secondary text-foreground shadow-2xl animate-slide-up origin-bottom-right max-sm:inset-x-0 max-sm:bottom-0 max-sm:right-0 max-sm:w-full max-sm:max-h-[calc(75*var(--app-dvh))] max-sm:rounded-b-none max-sm:rounded-t-2xl max-sm:pb-[calc(0.5rem+var(--safe-area-bottom))]"
             }
           >
             {isBottomSheet ? (

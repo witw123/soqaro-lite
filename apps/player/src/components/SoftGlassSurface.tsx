@@ -7,20 +7,20 @@ import {
   type ReactNode
 } from "react";
 import { Glass } from "glisse";
-import { isLightTheme, resolveTheme } from "@/lib/theme-profiles";
+import { isLightTheme, useResolvedTheme } from "@/lib/theme-profiles";
 import { useSettingsStore } from "@/stores/settings-store";
 
 export function useSoftGlassState() {
   const uiTheme = useSettingsStore((s) => s.uiTheme);
   const theme = useSettingsStore((s) => s.theme);
+  const resolved = useResolvedTheme(theme);
   const enabled = uiTheme === "soft-glass";
-  const mode: "dark" | "light" = isLightTheme(resolveTheme(theme)) ? "light" : "dark";
-  return { enabled, mode };
+  const mode: "dark" | "light" = isLightTheme(resolved) ? "light" : "dark";
+  return { enabled, mode, resolvedTheme: resolved };
 }
 
 export function SoftGlassBackdrop() {
-  const { enabled, mode } = useSoftGlassState();
-  const theme = useSettingsStore((s) => s.theme);
+  const { enabled, mode, resolvedTheme } = useSoftGlassState();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -40,12 +40,13 @@ export function SoftGlassBackdrop() {
 
       const rootStyle = getComputedStyle(document.documentElement);
       const accent = rootStyle.getPropertyValue("--accent").trim() || "#0090ff";
+      const accentMuted = rootStyle.getPropertyValue("--accent-muted").trim() || accent;
       const bg =
         rootStyle.getPropertyValue("--background").trim() ||
-        (mode === "dark" ? "#111113" : "#f0f2f6");
+        (mode === "dark" ? "#111113" : "#fcfcfd");
       const slate3 =
         rootStyle.getPropertyValue("--slate-3").trim() ||
-        (mode === "dark" ? "#212225" : "#e8eaf0");
+        (mode === "dark" ? "#212225" : "#f0f0f3");
 
       ctx.globalCompositeOperation = "source-over";
       ctx.globalAlpha = 1;
@@ -55,14 +56,14 @@ export function SoftGlassBackdrop() {
       const pools =
         mode === "dark"
           ? [
-              { x: width * 0.14, y: height * 0.16, r: width * 0.48, color: accent, alpha: 0.36 },
-              { x: width * 0.84, y: height * 0.24, r: width * 0.42, color: "#7c5cff", alpha: 0.24 },
-              { x: width * 0.52, y: height * 0.86, r: width * 0.5, color: accent, alpha: 0.26 }
+              { x: width * 0.14, y: height * 0.16, r: width * 0.48, color: accent, alpha: 0.34 },
+              { x: width * 0.84, y: height * 0.24, r: width * 0.42, color: accentMuted, alpha: 0.2 },
+              { x: width * 0.52, y: height * 0.86, r: width * 0.5, color: accent, alpha: 0.24 }
             ]
           : [
-              { x: width * 0.14, y: height * 0.14, r: width * 0.46, color: accent, alpha: 0.2 },
-              { x: width * 0.84, y: height * 0.2, r: width * 0.42, color: "#8b5cf6", alpha: 0.14 },
-              { x: width * 0.5, y: height * 0.88, r: width * 0.48, color: accent, alpha: 0.15 }
+              { x: width * 0.14, y: height * 0.14, r: width * 0.46, color: accent, alpha: 0.18 },
+              { x: width * 0.84, y: height * 0.2, r: width * 0.42, color: accentMuted, alpha: 0.12 },
+              { x: width * 0.5, y: height * 0.88, r: width * 0.48, color: accent, alpha: 0.14 }
             ];
 
       for (const pool of pools) {
@@ -77,9 +78,13 @@ export function SoftGlassBackdrop() {
     };
 
     draw();
+    const rafId = window.requestAnimationFrame(draw);
     window.addEventListener("resize", draw);
-    return () => window.removeEventListener("resize", draw);
-  }, [enabled, mode, theme]);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", draw);
+    };
+  }, [enabled, mode, resolvedTheme]);
 
   if (!enabled) return null;
   return (

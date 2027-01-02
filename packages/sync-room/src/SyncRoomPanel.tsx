@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import {
   Check,
+  ChevronDown,
   Copy,
   LogOut,
+  Plus,
+  QrCode,
   Radio,
   RefreshCw,
-  Shield,
-  Users,
-  Wifi
+  User,
+  X
 } from "lucide-react";
 import type { SyncMember, SyncTrack } from "./protocol";
 import type { UseSyncRoomResult } from "./react";
@@ -22,6 +24,92 @@ export interface SyncRoomPanelProps {
   className?: string;
 }
 
+function PanelDialog({
+  open,
+  title,
+  onClose,
+  children
+}: {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const pressedOutsideRef = useRef(false);
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      dialog.showModal();
+    } else if (!open && dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    const onNativeClose = () => {
+      dialog.returnValue = "";
+      onClose();
+    };
+    dialog.addEventListener("close", onNativeClose);
+    return () => dialog.removeEventListener("close", onNativeClose);
+  }, [onClose]);
+
+  const isOutside = (clientX: number, clientY: number) => {
+    const dialog = ref.current;
+    if (!dialog) return false;
+    const rect = dialog.getBoundingClientRect();
+    return (
+      clientX < rect.left ||
+      clientX > rect.right ||
+      clientY < rect.top ||
+      clientY > rect.bottom
+    );
+  };
+
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      {...({ closedby: "any" } as Record<string, string>)}
+      onPointerDown={(e) => {
+        if ("closedBy" in HTMLDialogElement.prototype) return;
+        pressedOutsideRef.current = isOutside(e.clientX, e.clientY);
+      }}
+      onPointerUp={(e) => {
+        if ("closedBy" in HTMLDialogElement.prototype) return;
+        if (pressedOutsideRef.current && isOutside(e.clientX, e.clientY)) {
+          ref.current?.close();
+        }
+        pressedOutsideRef.current = false;
+      }}
+      className="m-auto w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-surface-border bg-background-secondary p-0 text-foreground"
+    >
+      <div className="flex flex-col gap-4 p-4">
+        <div className="flex items-center justify-between gap-2">
+          <h1 id={titleId} className="text-sm font-semibold text-foreground">
+            {title}
+          </h1>
+          <button
+            type="button"
+            aria-label="关闭"
+            onClick={() => ref.current?.close()}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-foreground-muted transition-colors duration-250 ease-out hover:bg-surface-hover hover:text-foreground cursor-pointer"
+          >
+            <X size={15} />
+          </button>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
 export function SyncRoomPanel({
   sync,
   nickname,
@@ -30,15 +118,30 @@ export function SyncRoomPanel({
   initialTracksProvider,
   className = ""
 }: SyncRoomPanelProps) {
-  const [roomNameInput, setRoomNameInput] = useState("一起听房间");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [editingNickname, setEditingNickname] = useState(false);
+  const [nicknameDraft, setNicknameDraft] = useState(nickname);
+  const [roomNameInput, setRoomNameInput] = useState("");
   const [joinUrlInput, setJoinUrlInput] = useState("");
   const [joinCodeInput, setJoinCodeInput] = useState("");
-  const [copiedTarget, setCopiedTarget] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
+
+  const roomNameId = useId();
+  const joinUrlId = useId();
+  const joinCodeId = useId();
+  const nicknameId = useId();
 
   const { state, hostInfo, isHosting, isBusy, discoveredHosts, isDiscovering, syncError } = sync;
   const snapshot = state.snapshot;
   const isConnected = state.connectionState === "connected" && Boolean(snapshot);
   const isHostMember = Boolean(snapshot && state.memberId && snapshot.hostId === state.memberId);
+
+  useEffect(() => {
+    setNicknameDraft(nickname);
+  }, [nickname]);
 
   useEffect(() => {
     if (!isConnected) {
@@ -49,153 +152,149 @@ export function SyncRoomPanel({
   const handleCopy = async (key: string, value: string) => {
     try {
       await navigator.clipboard.writeText(value);
-      setCopiedTarget(key);
-      window.setTimeout(() => setCopiedTarget((cur) => (cur === key ? null : cur)), 1500);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500);
     } catch {
-      // Clipboard may be unavailable in non-secure origins.
+      // Clipboard may be unavailable on non-HTTPS LAN origins.
     }
   };
 
+  const commitNickname = () => {
+    setEditingNickname(false);
+    const trimmed = nicknameDraft.trim();
+    if (trimmed && trimmed !== nickname) {
+      onNicknameChange?.(trimmed);
+    } else {
+      setNicknameDraft(nickname);
+    }
+  };
+
+  const handleStartHosting = (e: FormEvent) => {
+    e.preventDefault();
+    const targetName = roomNameInput.trim() || `${nickname || "我"}的房间`;
+    setCreateOpen(false);
+    void sync.startHosting(targetName, initialTracksProvider?.());
+  };
+
+  const handleManualJoin = (e: FormEvent) => {
+    e.preventDefault();
+    if (!joinUrlInput.trim()) return;
+    setJoinOpen(false);
+    sync.joinRoom(joinUrlInput, joinCodeInput || undefined);
+  };
+
   if (isConnected && snapshot) {
-    const primaryShareUrl =
-      hostInfo?.lanUrls[0] ??
-      snapshot.hostUrls[0] ??
-      state.serverHttpUrl ??
-      "";
-    const onlineMembers = snapshot.members.filter((m) => m.online);
+    const shareUrls = hostInfo?.lanUrls?.length
+      ? hostInfo.lanUrls
+      : snapshot.hostUrls.length
+        ? snapshot.hostUrls
+        : state.serverHttpUrl
+          ? [state.serverHttpUrl]
+          : [];
+    const primaryShareUrl = shareUrls[0] ?? "";
+    const onlineCount = snapshot.members.filter((m) => m.online).length;
 
     return (
       <section className={`flex flex-col gap-4 ${className}`}>
-        <div
-          className="rounded-xl p-4 flex flex-col gap-3"
-          style={{
-            border: "0.5px solid var(--surface-border, var(--slate-6))",
-            backgroundColor: "var(--surface, var(--slate-2))"
-          }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span
-                className="h-2 w-2 rounded-full shrink-0"
-                style={{ backgroundColor: "var(--green-9, #30a46c)" }}
-              />
-              <h2 className="text-base font-semibold truncate">{snapshot.roomName}</h2>
-              <span
-                className="rounded-md px-2 py-0.5 text-xs font-mono"
-                style={{
-                  border: "0.5px solid var(--surface-border, var(--slate-6))",
-                  color: "var(--foreground-muted, var(--slate-11))"
-                }}
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-surface-border pb-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: "var(--green-9)" }}
+            />
+            <h1 className="truncate text-lg font-semibold tracking-tight text-foreground">
+              {snapshot.roomName}
+            </h1>
+            <button
+              type="button"
+              onClick={() => void handleCopy("code", snapshot.joinCode)}
+              aria-label={`复制房间码 ${snapshot.joinCode}`}
+              className="inline-flex h-6 items-center gap-1 rounded-md border border-surface-border bg-background-secondary px-2 font-mono text-xs text-foreground-muted transition-colors duration-250 ease-out hover:bg-surface-hover hover:text-foreground cursor-pointer"
+            >
+              <span>{snapshot.joinCode}</span>
+              {copiedKey === "code" ? <Check size={12} /> : <Copy size={11} />}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {primaryShareUrl ? (
+              <button
+                type="button"
+                onClick={() => setInviteOpen(true)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-surface-border bg-background-secondary px-3 text-xs font-medium text-foreground transition-colors duration-250 ease-out hover:bg-surface-hover cursor-pointer"
               >
-                {snapshot.joinCode}
-              </span>
-            </div>
+                <QrCode size={14} />
+                <span>邀请</span>
+              </button>
+            ) : null}
             <button
               type="button"
               disabled={isBusy}
               onClick={sync.leaveRoom}
-              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors duration-[250ms] ease-out"
-              style={{
-                border: "0.5px solid var(--red-7, #eb8e90)",
-                color: "var(--red-11, #ce2c31)"
-              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-surface-border px-3 text-xs font-medium transition-colors duration-250 ease-out hover:bg-surface-hover cursor-pointer disabled:opacity-50"
+              style={{ color: "var(--red-11)" }}
             >
               <LogOut size={14} />
-              <span>{isHosting ? "关闭一起听" : "退出一起听"}</span>
+              <span>{isHosting ? "关闭房间" : "退出"}</span>
             </button>
           </div>
+        </header>
 
+        {sync.autoplayBlocked ? (
           <div
-            className="flex flex-wrap items-center gap-3 text-xs"
-            style={{ color: "var(--foreground-muted, var(--slate-11))" }}
+            className="flex items-center justify-between gap-3 rounded-lg px-3.5 py-2.5 text-xs"
+            style={{
+              border: "0.5px solid var(--amber-9)",
+              backgroundColor: "var(--amber-3)",
+              color: "var(--amber-11)"
+            }}
           >
-            <span>在线 {onlineMembers.length} 人</span>
-            <span>共享曲库 {snapshot.tracks.length} 首</span>
-            <span>队列 {snapshot.queue.length} 首</span>
-            {state.rttMs !== null ? <span>延迟 {Math.round(state.rttMs)} ms</span> : null}
-            {sync.driftMs !== null ? <span>同步偏差 {sync.driftMs} ms</span> : null}
-          </div>
-
-          {primaryShareUrl ? (
-            <div
-              className="grid gap-3 pt-3 sm:grid-cols-[1fr_auto] items-center"
-              style={{ borderTop: "0.5px solid var(--surface-border, var(--slate-6))" }}
+            <span>浏览器限制了自动播放，点击恢复同步声音</span>
+            <button
+              type="button"
+              onClick={() => void sync.unlockAudio()}
+              className="shrink-0 rounded-md px-3 py-1 text-xs font-medium text-white cursor-pointer"
+              style={{ backgroundColor: "var(--accent)" }}
             >
-              <div className="flex flex-col gap-2 min-w-0">
-                <div className="text-xs font-medium">局域网加入地址</div>
-                <div className="flex items-center gap-2 min-w-0">
-                  <code
-                    className="flex-1 truncate rounded-lg px-2.5 py-1.5 text-xs font-mono"
-                    style={{
-                      border: "0.5px solid var(--surface-border, var(--slate-6))",
-                      backgroundColor: "var(--background, var(--slate-1))"
-                    }}
-                  >
-                    {primaryShareUrl}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy("url", primaryShareUrl)}
-                    className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium cursor-pointer transition-colors duration-[250ms] ease-out shrink-0"
-                    style={{
-                      border: "0.5px solid var(--surface-border, var(--slate-6))"
-                    }}
-                  >
-                    {copiedTarget === "url" ? <Check size={14} /> : <Copy size={14} />}
-                    <span>{copiedTarget === "url" ? "已复制" : "复制"}</span>
-                  </button>
-                </div>
-                {hostInfo && hostInfo.lanUrls.length > 1 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {hostInfo.lanUrls.slice(1).map((altUrl) => (
-                      <button
-                        key={altUrl}
-                        type="button"
-                        onClick={() => void handleCopy(altUrl, altUrl)}
-                        className="rounded-md px-2 py-0.5 text-xs font-mono cursor-pointer"
-                        style={{
-                          border: "0.5px solid var(--surface-border, var(--slate-6))",
-                          color: "var(--foreground-muted, var(--slate-11))"
-                        }}
-                      >
-                        {copiedTarget === altUrl ? "已复制" : altUrl}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-              <div
-                className="flex flex-col items-center gap-1.5 rounded-lg p-2 shrink-0 justify-self-start sm:justify-self-end"
-                style={{
-                  backgroundColor: "#ffffff",
-                  border: "0.5px solid var(--surface-border, var(--slate-6))"
-                }}
-                title="手机扫码直接加入一起听"
-              >
-                <QRCodeSVG value={primaryShareUrl} size={96} level="M" />
-              </div>
-            </div>
-          ) : null}
-        </div>
-
-        <div
-          className="rounded-xl p-4 flex flex-col gap-3"
-          style={{
-            border: "0.5px solid var(--surface-border, var(--slate-6))",
-            backgroundColor: "var(--surface, var(--slate-2))"
-          }}
-        >
-          <div className="flex items-center gap-2 text-sm font-medium">
-            <Users size={15} />
-            <span>房间成员</span>
+              恢复播放
+            </button>
           </div>
-          <div className="flex flex-col divide-y" style={{ borderColor: "var(--surface-border, var(--slate-6))" }}>
+        ) : null}
+
+        {syncError ? (
+          <p
+            role="alert"
+            className="rounded-lg px-3.5 py-2 text-xs"
+            style={{
+              border: "0.5px solid var(--red-6)",
+              backgroundColor: "var(--red-3)",
+              color: "var(--red-11)"
+            }}
+          >
+            {syncError}
+          </p>
+        ) : null}
+
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between text-xs text-foreground-muted">
+            <span className="font-medium text-foreground">成员 ({onlineCount}/{snapshot.members.length})</span>
+            <div className="flex items-center gap-3 tabular-nums">
+              {state.rttMs !== null ? <span>延迟 {Math.round(state.rttMs)} ms</span> : null}
+              {sync.driftMs !== null ? <span>偏差 {sync.driftMs} ms</span> : null}
+            </div>
+          </div>
+
+          <div className="divide-y divide-surface-border/60 rounded-xl border border-surface-border bg-background-secondary/50">
             {snapshot.members.map((member) => (
-              <MemberRow
+              <PanelMemberRow
                 key={member.id}
                 member={member}
                 isSelf={member.id === state.memberId}
                 canManage={isHostMember && member.role !== "host"}
+                expanded={expandedMemberId === member.id}
+                onToggleExpand={() =>
+                  setExpandedMemberId((cur) => (cur === member.id ? null : member.id))
+                }
                 onTogglePermission={(perm) =>
                   sync.updateMemberPermissions(member.id, {
                     ...member.permissions,
@@ -208,301 +307,425 @@ export function SyncRoomPanel({
           </div>
         </div>
 
-        {sync.autoplayBlocked ? (
-          <div
-            className="flex items-center justify-between gap-3 rounded-xl px-4 py-3 text-xs"
-            style={{
-              border: "0.5px solid var(--amber-7, #ab6400)",
-              backgroundColor: "var(--amber-3, rgba(245, 158, 11, 0.12))"
-            }}
-          >
-            <span>浏览器限制了自动播放，请点击恢复同步声音。</span>
-            <button
-              type="button"
-              onClick={() => void sync.unlockAudio()}
-              className="rounded-lg px-3 py-1.5 font-medium cursor-pointer"
-              style={{
-                backgroundColor: "var(--accent, var(--blue-9))",
-                color: "#ffffff"
-              }}
-            >
-              开始同步播放
-            </button>
-          </div>
-        ) : null}
+        <PanelDialog open={inviteOpen} title="邀请加入房间" onClose={() => setInviteOpen(false)}>
+          {primaryShareUrl ? (
+            <div className="flex flex-col items-center gap-4">
+              <div
+                className="rounded-xl p-3"
+                style={{ backgroundColor: "#ffffff", border: "0.5px solid var(--surface-border)" }}
+              >
+                <QRCodeSVG value={primaryShareUrl} size={156} level="M" />
+              </div>
 
-        {syncError ? (
-          <p className="text-xs" style={{ color: "var(--red-11, #ce2c31)" }} role="alert">
-            {syncError}
-          </p>
-        ) : null}
+              <div className="flex w-full flex-col gap-2">
+                <div className="flex items-center justify-between text-xs text-foreground-muted">
+                  <span>局域网地址</span>
+                  <span className="font-mono text-foreground">{snapshot.joinCode}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <code className="flex-1 truncate rounded-lg border border-surface-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground">
+                    {primaryShareUrl}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy("primary-url", primaryShareUrl)}
+                    className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-surface-border bg-surface px-2.5 text-xs font-medium text-foreground transition-colors duration-250 ease-out hover:bg-surface-hover cursor-pointer"
+                  >
+                    {copiedKey === "primary-url" ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedKey === "primary-url" ? "已复制" : "复制"}</span>
+                  </button>
+                </div>
+
+                {shareUrls.length > 1 ? (
+                  <div className="flex flex-col gap-1 pt-1">
+                    <span className="text-xs text-foreground-muted">其他网卡地址</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {shareUrls.slice(1).map((altUrl) => (
+                        <button
+                          key={altUrl}
+                          type="button"
+                          onClick={() => void handleCopy(altUrl, altUrl)}
+                          className="rounded-md border border-surface-border bg-background px-2 py-1 font-mono text-xs text-foreground-muted transition-colors duration-250 ease-out hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                        >
+                          {copiedKey === altUrl ? "已复制" : altUrl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+        </PanelDialog>
       </section>
     );
   }
 
   return (
     <section className={`flex flex-col gap-4 ${className}`}>
-      {onNicknameChange ? (
-        <div
-          className="rounded-xl p-4 flex items-center justify-between gap-3"
-          style={{
-            border: "0.5px solid var(--surface-border, var(--slate-6))",
-            backgroundColor: "var(--surface, var(--slate-2))"
-          }}
-        >
-          <label htmlFor="sync-room-nickname" className="text-sm font-medium shrink-0">
-            我的昵称
-          </label>
-          <input
-            id="sync-room-nickname"
-            value={nickname}
-            maxLength={32}
-            onChange={(e) => onNicknameChange(e.target.value)}
-            placeholder="输入昵称"
-            className="h-8 w-48 rounded-lg px-2.5 text-xs outline-none"
-            style={{
-              border: "0.5px solid var(--surface-border, var(--slate-6))",
-              backgroundColor: "var(--background, var(--slate-1))"
-            }}
-          />
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <h1 className="text-lg font-semibold tracking-tight text-foreground">一起听</h1>
+          {onNicknameChange ? (
+            editingNickname ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  commitNickname();
+                }}
+              >
+                <label htmlFor={nicknameId} className="sr-only">
+                  我的昵称
+                </label>
+                <input
+                  id={nicknameId}
+                  autoFocus
+                  value={nicknameDraft}
+                  maxLength={24}
+                  onChange={(e) => setNicknameDraft(e.target.value)}
+                  onBlur={commitNickname}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setNicknameDraft(nickname);
+                      setEditingNickname(false);
+                    }
+                  }}
+                  className="h-7 w-32 rounded-md border border-accent bg-background px-2 text-xs text-foreground outline-none"
+                />
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setEditingNickname(true)}
+                aria-label={`修改昵称，当前 ${nickname}`}
+                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-surface-border bg-background-secondary px-2 text-xs text-foreground-muted transition-colors duration-250 ease-out hover:bg-surface-hover hover:text-foreground cursor-pointer"
+              >
+                <User size={12} />
+                <span className="max-w-28 truncate">{nickname}</span>
+              </button>
+            )
+          ) : null}
         </div>
-      ) : null}
 
-      <div className="grid gap-4 md:grid-cols-2">
-        {canHost ? (
-          <div
-            className="rounded-xl p-4 flex flex-col gap-3"
-            style={{
-              border: "0.5px solid var(--surface-border, var(--slate-6))",
-              backgroundColor: "var(--surface, var(--slate-2))"
-            }}
-          >
-            <div className="flex items-center gap-2 text-sm font-semibold">
-              <Radio size={15} />
-              <span>发起一起听</span>
-            </div>
-            <input
-              value={roomNameInput}
-              maxLength={60}
-              onChange={(e) => setRoomNameInput(e.target.value)}
-              placeholder="房间名称"
-              className="h-9 rounded-lg px-3 text-xs outline-none"
-              style={{
-                border: "0.5px solid var(--surface-border, var(--slate-6))",
-                backgroundColor: "var(--background, var(--slate-1))"
-              }}
-            />
+        <div className="flex items-center gap-2">
+          {canHost ? (
             <button
               type="button"
               disabled={isBusy}
-              onClick={() => void sync.startHosting(roomNameInput, initialTracksProvider?.())}
-              className="h-9 rounded-lg px-4 text-xs font-medium cursor-pointer transition-colors duration-[250ms] ease-out disabled:opacity-50"
-              style={{
-                backgroundColor: "var(--accent, var(--blue-9))",
-                color: "#ffffff"
+              onClick={() => {
+                setRoomNameInput(`${nickname || "我"}的房间`);
+                setCreateOpen(true);
               }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium text-white transition-colors duration-250 ease-out cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: "var(--accent)" }}
             >
-              {isBusy ? "正在启动…" : "开启局域网一起听"}
+              <Plus size={14} />
+              <span>{isBusy ? "启动中…" : "开启房间"}</span>
             </button>
-          </div>
-        ) : null}
-
-        <div
-          className="rounded-xl p-4 flex flex-col gap-3"
-          style={{
-            border: "0.5px solid var(--surface-border, var(--slate-6))",
-            backgroundColor: "var(--surface, var(--slate-2))"
-          }}
-        >
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <Wifi size={15} />
-            <span>加入局域网房间</span>
-          </div>
-          <input
-            value={joinUrlInput}
-            onChange={(e) => setJoinUrlInput(e.target.value)}
-            placeholder="输入房主地址，例如 192.168.1.10:17890"
-            className="h-9 rounded-lg px-3 text-xs outline-none"
-            style={{
-              border: "0.5px solid var(--surface-border, var(--slate-6))",
-              backgroundColor: "var(--background, var(--slate-1))"
-            }}
-          />
-          <div className="flex items-center gap-2">
-            <input
-              value={joinCodeInput}
-              maxLength={12}
-              onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-              placeholder="房间码（可选）"
-              className="h-9 flex-1 rounded-lg px-3 text-xs font-mono outline-none"
-              style={{
-                border: "0.5px solid var(--surface-border, var(--slate-6))",
-                backgroundColor: "var(--background, var(--slate-1))"
-              }}
-            />
-            <button
-              type="button"
-              disabled={!joinUrlInput.trim() || state.connectionState === "connecting"}
-              onClick={() => sync.joinRoom(joinUrlInput, joinCodeInput || undefined)}
-              className="h-9 rounded-lg px-4 text-xs font-medium cursor-pointer transition-colors duration-[250ms] ease-out disabled:opacity-50"
-              style={{
-                backgroundColor: "var(--accent, var(--blue-9))",
-                color: "#ffffff"
-              }}
-            >
-              {state.connectionState === "connecting" ? "连接中…" : "加入"}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div
-        className="rounded-xl p-4 flex flex-col gap-3"
-        style={{
-          border: "0.5px solid var(--surface-border, var(--slate-6))",
-          backgroundColor: "var(--surface, var(--slate-2))"
-        }}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-sm font-medium">局域网自动发现</span>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setJoinOpen(true)}
+            className="inline-flex h-8 items-center rounded-lg border border-surface-border bg-background-secondary px-3 text-xs font-medium text-foreground transition-colors duration-250 ease-out hover:bg-surface-hover cursor-pointer"
+          >
+            手动加入
+          </button>
           <button
             type="button"
             disabled={isDiscovering}
             onClick={() => void sync.refreshDiscovery()}
-            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs cursor-pointer transition-colors duration-[250ms] ease-out"
-            style={{
-              border: "0.5px solid var(--surface-border, var(--slate-6))",
-              color: "var(--foreground-muted, var(--slate-11))"
-            }}
+            aria-label="刷新局域网房间"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-surface-border bg-background-secondary text-foreground-muted transition-colors duration-250 ease-out hover:bg-surface-hover hover:text-foreground cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw size={12} className={isDiscovering ? "animate-spin" : ""} />
-            <span>{isDiscovering ? "扫描中" : "刷新"}</span>
+            <RefreshCw size={14} className={isDiscovering ? "animate-spin" : ""} />
           </button>
         </div>
+      </header>
 
-        {discoveredHosts.length === 0 ? (
-          <div className="py-4 text-center text-xs" style={{ color: "var(--foreground-muted, var(--slate-11))" }}>
-            {isDiscovering ? "正在搜索局域网内的房间…" : "暂未发现附近的一起听房间"}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2">
-            {discoveredHosts.map((host) => (
-              <div
-                key={host.id}
-                className="flex items-center justify-between gap-3 rounded-lg px-3 py-2"
-                style={{
-                  border: "0.5px solid var(--surface-border, var(--slate-6))",
-                  backgroundColor: "var(--background, var(--slate-1))"
-                }}
-              >
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-medium">{host.roomName}</div>
-                  <div
-                    className="truncate text-xs font-mono"
-                    style={{ color: "var(--foreground-muted, var(--slate-11))" }}
-                  >
-                    {host.host}:{host.port} ({host.memberCount} 人在线)
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => sync.joinRoom(host.url, host.joinCode)}
-                  className="shrink-0 rounded-lg px-3 py-1 text-xs font-medium cursor-pointer"
-                  style={{
-                    backgroundColor: "var(--accent, var(--blue-9))",
-                    color: "#ffffff"
-                  }}
-                >
-                  加入
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      {state.connectionState === "connecting" || state.connectionState === "reconnecting" ? (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-surface-border bg-background-secondary px-3.5 py-2 text-xs text-foreground-muted">
+          <span>
+            {state.connectionState === "reconnecting" ? "正在重新连接房间…" : "正在连接房间…"}
+          </span>
+          <button
+            type="button"
+            onClick={sync.leaveRoom}
+            className="text-xs font-medium text-foreground hover:underline cursor-pointer"
+          >
+            取消
+          </button>
+        </div>
+      ) : null}
 
       {syncError ? (
-        <p className="text-xs" style={{ color: "var(--red-11, #ce2c31)" }} role="alert">
+        <p
+          role="alert"
+          className="rounded-lg px-3.5 py-2 text-xs"
+          style={{
+            border: "0.5px solid var(--red-6)",
+            backgroundColor: "var(--red-3)",
+            color: "var(--red-11)"
+          }}
+        >
           {syncError}
         </p>
       ) : null}
+
+      {discoveredHosts.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-xl border border-surface-border bg-background-secondary/40 px-6 py-16 text-center">
+          <Radio size={24} className="mb-3 text-foreground-muted/60" />
+          <p className="text-sm font-medium text-foreground">
+            {isDiscovering ? "正在搜索局域网房间…" : "当前局域网内暂无房间"}
+          </p>
+          {!isDiscovering ? (
+            <div className="mt-4 flex items-center gap-2">
+              {canHost ? (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => {
+                    setRoomNameInput(`${nickname || "我"}的房间`);
+                    setCreateOpen(true);
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium text-white cursor-pointer disabled:opacity-50"
+                  style={{ backgroundColor: "var(--accent)" }}
+                >
+                  <Plus size={14} />
+                  <span>开启房间</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setJoinOpen(true)}
+                className="inline-flex h-8 items-center rounded-lg border border-surface-border bg-background-secondary px-3 text-xs font-medium text-foreground transition-colors duration-250 ease-out hover:bg-surface-hover cursor-pointer"
+              >
+                输入地址加入
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : (
+        <div className="divide-y divide-surface-border/60 overflow-hidden rounded-xl border border-surface-border bg-background-secondary/50">
+          {discoveredHosts.map((host) => (
+            <div
+              key={host.id}
+              className="flex items-center justify-between gap-3 px-4 py-3 transition-colors duration-250 ease-out hover:bg-surface-hover/60"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ backgroundColor: "var(--green-9)" }}
+                />
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-medium text-foreground">
+                    {host.roomName}
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-foreground-muted">
+                    <span className="font-mono tabular-nums">
+                      {host.host}:{host.port}
+                    </span>
+                    <span className="tabular-nums">{host.memberCount} 人在线</span>
+                    {host.nowPlaying ? (
+                      <span className="truncate">正在播放 {host.nowPlaying}</span>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => sync.joinRoom(host.url, host.joinCode)}
+                className="h-8 shrink-0 rounded-lg border border-surface-border bg-surface px-3.5 text-xs font-medium text-foreground transition-colors duration-250 ease-out hover:border-accent hover:bg-accent hover:text-white cursor-pointer"
+              >
+                加入
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <PanelDialog open={createOpen} title="开启一起听房间" onClose={() => setCreateOpen(false)}>
+        <form onSubmit={handleStartHosting} className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={roomNameId} className="text-xs font-medium text-foreground-muted">
+              房间名称
+            </label>
+            <input
+              id={roomNameId}
+              autoFocus
+              value={roomNameInput}
+              maxLength={60}
+              onChange={(e) => setRoomNameInput(e.target.value)}
+              placeholder="输入房间名称"
+              className="h-9 rounded-lg border border-surface-border bg-background px-3 text-sm text-foreground outline-none focus:border-accent"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setCreateOpen(false)}
+              className="h-8 rounded-lg border border-surface-border px-3 text-xs text-foreground-muted transition-colors duration-250 ease-out hover:text-foreground cursor-pointer"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              disabled={isBusy}
+              className="h-8 rounded-lg px-4 text-xs font-medium text-white cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: "var(--accent)" }}
+            >
+              开启房间
+            </button>
+          </div>
+        </form>
+      </PanelDialog>
+
+      <PanelDialog open={joinOpen} title="手动加入房间" onClose={() => setJoinOpen(false)}>
+        <form onSubmit={handleManualJoin} className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={joinUrlId} className="text-xs font-medium text-foreground-muted">
+              房主地址
+            </label>
+            <input
+              id={joinUrlId}
+              autoFocus
+              required
+              value={joinUrlInput}
+              onChange={(e) => setJoinUrlInput(e.target.value)}
+              placeholder="192.168.1.10:17890"
+              className="h-9 rounded-lg border border-surface-border bg-background px-3 font-mono text-sm text-foreground outline-none focus:border-accent"
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor={joinCodeId} className="text-xs font-medium text-foreground-muted">
+              房间码（可选）
+            </label>
+            <input
+              id={joinCodeId}
+              value={joinCodeInput}
+              maxLength={12}
+              onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+              placeholder="输入房间码"
+              className="h-9 rounded-lg border border-surface-border bg-background px-3 font-mono text-sm text-foreground outline-none focus:border-accent"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setJoinOpen(false)}
+              className="h-8 rounded-lg border border-surface-border px-3 text-xs text-foreground-muted transition-colors duration-250 ease-out hover:text-foreground cursor-pointer"
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              disabled={!joinUrlInput.trim() || state.connectionState === "connecting"}
+              className="h-8 rounded-lg px-4 text-xs font-medium text-white cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: "var(--accent)" }}
+            >
+              加入房间
+            </button>
+          </div>
+        </form>
+      </PanelDialog>
     </section>
   );
 }
 
-function MemberRow({
+function PanelMemberRow({
   member,
   isSelf,
   canManage,
+  expanded,
+  onToggleExpand,
   onTogglePermission,
   onKick
 }: {
   member: SyncMember;
   isSelf: boolean;
   canManage: boolean;
+  expanded: boolean;
+  onToggleExpand: () => void;
   onTogglePermission: (perm: keyof SyncMember["permissions"]) => void;
   onKick: () => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
-      <div className="flex items-center gap-2 min-w-0">
-        <span
-          className="h-1.5 w-1.5 rounded-full shrink-0"
-          style={{
-            backgroundColor: member.online
-              ? "var(--green-9, #30a46c)"
-              : "var(--slate-8, #889096)"
-          }}
-        />
-        <span className="truncate font-medium">
-          {member.nickname}
-          {isSelf ? "（我）" : ""}
-        </span>
-        {member.role === "host" ? (
-          <span
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs"
-            style={{
-              backgroundColor: "var(--blue-3, rgba(0, 112, 243, 0.14))",
-              color: "var(--blue-11, #3b82f6)"
-            }}
-          >
-            <Shield size={11} />
-            房主
+    <div>
+      <div className="flex items-center justify-between gap-2.5 px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-surface-border bg-surface text-xs font-medium text-foreground">
+            {member.nickname.slice(0, 1).toUpperCase()}
+            <span
+              className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-background-secondary"
+              style={{
+                backgroundColor: member.online ? "var(--green-9)" : "var(--slate-8)"
+              }}
+            />
           </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="truncate text-sm font-medium text-foreground">
+                {member.nickname}
+              </span>
+              {isSelf ? (
+                <span className="shrink-0 text-xs text-foreground-muted">本机</span>
+              ) : null}
+            </div>
+            <div className="text-xs text-foreground-muted">
+              {member.role === "host" ? "房主" : member.online ? "在线" : "离线"}
+            </div>
+          </div>
+        </div>
+
+        {canManage ? (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={`管理 ${member.nickname} 的权限`}
+            onClick={onToggleExpand}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-foreground-muted transition-colors duration-250 ease-out hover:bg-surface-hover hover:text-foreground cursor-pointer"
+          >
+            <ChevronDown
+              size={14}
+              className={`transition-transform duration-250 ease-out ${expanded ? "rotate-180" : ""}`}
+            />
+          </button>
         ) : null}
       </div>
 
-      {canManage ? (
-        <div className="flex items-center gap-1.5">
-          {(
-            [
-              ["playback", "播控"],
-              ["queue", "队列"],
-              ["library", "曲库"]
-            ] as const
-          ).map(([key, label]) => {
-            const active = member.permissions[key];
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => onTogglePermission(key)}
-                className="rounded px-2 py-0.5 text-xs cursor-pointer transition-colors duration-[250ms] ease-out"
-                style={{
-                  border: "0.5px solid var(--surface-border, var(--slate-6))",
-                  backgroundColor: active ? "var(--blue-3, rgba(0, 112, 243, 0.14))" : "transparent",
-                  color: active ? "var(--blue-11, #3b82f6)" : "var(--foreground-muted, var(--slate-11))"
-                }}
-              >
-                {label}
-              </button>
-            );
-          })}
+      {canManage && expanded ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-surface-border/50 bg-surface/30 px-3.5 py-2">
+          <div className="flex items-center gap-1.5">
+            {(
+              [
+                ["playback", "播控"],
+                ["queue", "队列"],
+                ["library", "曲库"]
+              ] as const
+            ).map(([key, label]) => {
+              const active = member.permissions[key];
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onTogglePermission(key)}
+                  className="rounded-md px-2 py-1 text-xs font-medium transition-colors duration-250 ease-out cursor-pointer"
+                  style={{
+                    border: "0.5px solid var(--surface-border)",
+                    backgroundColor: active ? "var(--accent-subtle)" : "transparent",
+                    color: active ? "var(--accent-muted)" : "var(--foreground-muted)"
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
           <button
             type="button"
             onClick={onKick}
-            className="rounded px-2 py-0.5 text-xs cursor-pointer"
-            style={{ color: "var(--red-11, #ce2c31)" }}
+            className="rounded-md px-2 py-1 text-xs font-medium transition-colors duration-250 ease-out hover:bg-surface-hover cursor-pointer"
+            style={{ color: "var(--red-11)" }}
           >
             移出
           </button>

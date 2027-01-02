@@ -143,7 +143,12 @@ export function TrackTable({
                             e.stopPropagation();
                             onOpenBilibiliParts?.(row);
                           }}
-                          className="shrink-0 inline-flex items-center gap-0.5 rounded border border-pink-500/25 bg-pink-500/15 px-1.5 py-0.5 text-xs font-medium text-pink-400"
+                          className="shrink-0 inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-xs font-medium"
+                          style={{
+                            border: "0.5px solid var(--pink-6)",
+                            backgroundColor: "var(--pink-3)",
+                            color: "var(--pink-11)"
+                          }}
                         >
                           共 {row.pageCount} P ›
                         </button>
@@ -237,7 +242,12 @@ export function TrackTable({
                             e.stopPropagation();
                             onOpenBilibiliParts?.(row);
                           }}
-                          className="shrink-0 inline-flex items-center gap-0.5 rounded border border-pink-500/25 bg-pink-500/15 px-1.5 py-0.5 text-xs font-medium text-pink-400 hover:bg-pink-500/25"
+                          className="shrink-0 inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-xs font-medium transition-opacity hover:opacity-85"
+                          style={{
+                            border: "0.5px solid var(--pink-6)",
+                            backgroundColor: "var(--pink-3)",
+                            color: "var(--pink-11)"
+                          }}
                         >
                           <Layers size={11} />
                           <span>{row.pageCount}P</span>
