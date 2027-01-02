@@ -52,18 +52,17 @@ type SettingsCategoryId =
 interface SettingsCategoryConfig {
   id: SettingsCategoryId;
   label: string;
-  description: string;
   icon: typeof Sliders;
   desktopOnly?: boolean;
 }
 
 const ALL_CATEGORIES: SettingsCategoryConfig[] = [
-  { id: "general", label: "通用", description: "侧边栏、动效与默认设置偏好", icon: Sliders },
-  { id: "playback", label: "播放策略", description: "音质、封面样式、取色与歌词显示", icon: PlayCircle },
-  { id: "appearance", label: "界面外观", description: "界面材质风格与全局配色方案", icon: Layout },
-  { id: "accounts", label: "第三方账号", description: "网易云音乐与 QQ 音乐扫码登录", icon: KeyRound, desktopOnly: true },
-  { id: "storage", label: "存储管理", description: "本地数据目录、数据库与音频缓存明细", icon: HardDrive, desktopOnly: true },
-  { id: "about", label: "关于", description: "客户端版本与项目信息", icon: Info }
+  { id: "general", label: "通用", icon: Sliders },
+  { id: "playback", label: "播放策略", icon: PlayCircle },
+  { id: "appearance", label: "界面外观", icon: Layout },
+  { id: "accounts", label: "第三方账号", icon: KeyRound, desktopOnly: true },
+  { id: "storage", label: "存储管理", icon: HardDrive, desktopOnly: true },
+  { id: "about", label: "关于", icon: Info }
 ];
 
 const QUALITY_OPTIONS: ReadonlyArray<{ id: AudioQuality; label: string }> = [
@@ -175,7 +174,7 @@ export function SettingsView() {
         label: "侧边栏默认收纳",
         keywords: ["侧边栏", "导航栏", "收起", "展开", "sidebar"],
         render: () => (
-          <SettingRow key="sidebarCollapsed" label="侧边栏默认收纳" description="桌面端优先为内容区留出空间">
+          <SettingRow key="sidebarCollapsed" label="侧边栏默认收纳">
             <div data-theme={currentMode}>
               <Switch
                 aria-label="侧边栏默认收纳"
@@ -193,7 +192,7 @@ export function SettingsView() {
         label: "减少界面动画",
         keywords: ["动画", "动效", "性能", "省电", "motion"],
         render: () => (
-          <SettingRow key="reduceMotion" label="减少界面动画" description="降低页面切换与播放器过渡动效">
+          <SettingRow key="reduceMotion" label="减少界面动画">
             <div data-theme={currentMode}>
               <Switch
                 aria-label="减少界面动画"
@@ -211,7 +210,7 @@ export function SettingsView() {
         label: "恢复默认设置",
         keywords: ["恢复默认", "重置", "初始化", "reset"],
         render: () => (
-          <SettingRow key="resetDefaults" label="恢复默认设置" description="仅重置外观与播放偏好，不影响本地歌单与收藏">
+          <SettingRow key="resetDefaults" label="恢复默认设置">
             <button
               type="button"
               onClick={() => setConfirmResetOpen(true)}
@@ -231,7 +230,7 @@ export function SettingsView() {
         label: "优先音质",
         keywords: ["音质", "无损", "极高", "hires", "flac", "quality"],
         render: () => (
-          <SettingRow key="quality" label="优先音质" description="网易云音乐与 QQ 音乐优先解析的音质等级">
+          <SettingRow key="quality" label="优先音质">
             <div className="inline-flex flex-wrap rounded-lg border-[0.5px] border-surface-border bg-background p-0.5">
               {QUALITY_OPTIONS.map((q) => {
                 const active = quality === q.id;
@@ -261,7 +260,7 @@ export function SettingsView() {
         label: "播放器封面样式",
         keywords: ["封面", "黑胶", "唱片", "播放器", "vinyl"],
         render: () => (
-          <SettingRow key="playerStyle" label="播放器封面样式" description="切换底部播放栏与沉浸式播放器的封面形态">
+          <SettingRow key="playerStyle" label="播放器封面样式">
             <div className="inline-flex rounded-lg border-[0.5px] border-surface-border bg-background p-0.5">
               {(
                 [
@@ -296,7 +295,7 @@ export function SettingsView() {
         label: "专辑封面动态取色",
         keywords: ["取色", "封面颜色", "动态色彩", "背景色"],
         render: () => (
-          <SettingRow key="artworkColor" label="专辑封面动态取色" description="根据当前曲目封面自动调整底部播放栏与沉浸页主色调">
+          <SettingRow key="artworkColor" label="专辑封面动态取色">
             <div data-theme={currentMode}>
               <Switch
                 aria-label="专辑封面动态取色"
@@ -314,7 +313,7 @@ export function SettingsView() {
         label: "显示歌词翻译",
         keywords: ["歌词", "翻译", "外文"],
         render: () => (
-          <SettingRow key="lyricsTranslation" label="显示歌词翻译" description="外语歌曲存在翻译时同步显示译文">
+          <SettingRow key="lyricsTranslation" label="显示歌词翻译">
             <div data-theme={currentMode}>
               <Switch
                 aria-label="显示歌词翻译"
@@ -332,7 +331,7 @@ export function SettingsView() {
         label: "显示罗马音",
         keywords: ["歌词", "罗马音", "音译"],
         render: () => (
-          <SettingRow key="lyricsRomanized" label="显示罗马音" description="日韩等语种存在音译时同步显示">
+          <SettingRow key="lyricsRomanized" label="显示罗马音">
             <div data-theme={currentMode}>
               <Switch
                 aria-label="显示罗马音"
@@ -352,7 +351,7 @@ export function SettingsView() {
               label: "桌面悬浮歌词",
               keywords: ["桌面歌词", "悬浮歌词", "置顶"],
               render: () => (
-                <SettingRow key="desktopLyrics" label="桌面悬浮歌词" description="在桌面顶层显示独立透明逐字歌词窗口">
+                <SettingRow key="desktopLyrics" label="桌面悬浮歌词">
                   <div data-theme={currentMode}>
                     <Switch
                       aria-label="桌面悬浮歌词"
@@ -377,7 +376,7 @@ export function SettingsView() {
         label: "界面主题",
         keywords: ["界面主题", "材质", "默认", "柔光玻璃", "玻璃", "glass", "soft-glass"],
         render: () => (
-          <SettingRow key="uiTheme" label="界面主题" description="切换界面材质风格，与下方配色方案独立生效" stacked>
+          <SettingRow key="uiTheme" label="界面主题" stacked>
             <div aria-label="界面主题" className="grid grid-cols-2 gap-2.5 w-full" role="group">
               {UI_THEME_OPTIONS.map((opt) => {
                 const isSelected = uiTheme === opt.id;
@@ -473,7 +472,7 @@ export function SettingsView() {
         label: "主题风格",
         keywords: ["配色", "深空灰", "日间白", "灰绿", "黑曜红", "午夜", "晴空", "暖白", "跟随系统", "theme"],
         render: () => (
-          <SettingRow key="theme" label="主题风格" description="选择全局 Radix UI Colors 配色方案" stacked>
+          <SettingRow key="theme" label="主题风格" stacked>
             <div aria-label="主题预设" className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 w-full" role="group">
               {THEME_PREFERENCES.map((themeKey) => {
                 const isSelected = theme === themeKey;
@@ -717,10 +716,7 @@ export function SettingsView() {
       render: () => (
         <div key="aboutApp" className="flex flex-col gap-3 py-3">
           <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-semibold">Soqaro Lite</p>
-              <p className="mt-0.5 text-xs text-foreground-muted">纯 Rust + Tauri 2 独立桌面音乐播放器</p>
-            </div>
+            <p className="text-sm font-semibold">Soqaro Lite</p>
             <span className="rounded-md border border-surface-border bg-background px-2.5 py-1 text-xs font-mono">
               v{version}
             </span>
@@ -900,7 +896,6 @@ export function SettingsView() {
           ) : activeCategoryMeta ? (
             <div className="hidden border-b border-surface-border/60 pb-2 md:block">
               <h2 className="text-sm font-semibold text-foreground">{activeCategoryMeta.label}</h2>
-              <p className="mt-0.5 text-xs text-foreground-muted">{activeCategoryMeta.description}</p>
             </div>
           ) : null}
 
@@ -993,32 +988,24 @@ function SettingsSection({
 
 function SettingRow({
   label,
-  description,
   children,
   stacked = false
 }: {
   label: string;
-  description: string;
   children: ReactNode;
   stacked?: boolean;
 }) {
   if (stacked) {
     return (
       <div className="py-3">
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-foreground">{label}</p>
-          <p className="mt-0.5 text-xs text-foreground-muted">{description}</p>
-        </div>
+        <p className="text-sm font-medium text-foreground">{label}</p>
         <div className="mt-2.5 w-full">{children}</div>
       </div>
     );
   }
   return (
-    <div className="flex min-h-12 items-center justify-between gap-3 py-2.5">
-      <div className="min-w-0 pr-2">
-        <p className="text-sm font-medium text-foreground">{label}</p>
-        <p className="mt-0.5 text-xs text-foreground-muted">{description}</p>
-      </div>
+    <div className="flex min-h-11 items-center justify-between gap-3 py-2">
+      <p className="min-w-0 pr-2 text-sm font-medium text-foreground">{label}</p>
       <div className="shrink-0">{children}</div>
     </div>
   );

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Copy, Heart, Layers, ListPlus, Play, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, Copy, Heart, Layers, ListPlus, Play, Plus, Trash2 } from "lucide-react";
 import { formatDurationMs } from "@/lib/format";
 import { getArtworkSourceUrl } from "@/components/player/artwork-colors";
 import type { MusicProvider } from "@/lib/types";
@@ -143,14 +143,16 @@ export function TrackTable({
                             e.stopPropagation();
                             onOpenBilibiliParts?.(row);
                           }}
-                          className="shrink-0 inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-xs font-medium"
+                          className="shrink-0 inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-xs font-medium cursor-pointer"
                           style={{
                             border: "0.5px solid var(--pink-6)",
                             backgroundColor: "var(--pink-3)",
                             color: "var(--pink-11)"
                           }}
                         >
-                          共 {row.pageCount} P ›
+                          <Layers size={11} aria-hidden="true" />
+                          <span>合集</span>
+                          <ChevronRight size={11} aria-hidden="true" />
                         </button>
                       ) : null}
                     </div>
@@ -165,32 +167,46 @@ export function TrackTable({
                     className="flex shrink-0 items-center gap-1"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    {onEnqueue ? (
+                    {hasMultiParts ? (
                       <button
                         type="button"
-                        aria-label={isSyncMode ? "加入房间队列" : "加入队列"}
-                        onClick={() => onEnqueue(row)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md text-foreground-muted hover:text-foreground cursor-pointer"
+                        aria-label={`打开合集 ${row.title}`}
+                        onClick={() => onOpenBilibiliParts?.(row)}
+                        className="inline-flex h-8 items-center gap-0.5 rounded-md border border-surface-border px-2 text-xs text-foreground-muted hover:text-foreground cursor-pointer"
                       >
-                        <ListPlus size={15} />
+                        <span>展开</span>
+                        <ChevronRight size={13} aria-hidden="true" />
                       </button>
-                    ) : null}
-                    {onRemove ? (
-                      <button
-                        type="button"
-                        aria-label="移除"
-                        onClick={() => onRemove(row)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md text-foreground-muted hover:text-foreground cursor-pointer"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    ) : null}
+                    ) : (
+                      <>
+                        {onEnqueue ? (
+                          <button
+                            type="button"
+                            aria-label={isSyncMode ? "加入房间队列" : "加入队列"}
+                            onClick={() => onEnqueue(row)}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-foreground-muted hover:text-foreground cursor-pointer"
+                          >
+                            <ListPlus size={15} />
+                          </button>
+                        ) : null}
+                        {onRemove ? (
+                          <button
+                            type="button"
+                            aria-label="移除"
+                            onClick={() => onRemove(row)}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-foreground-muted hover:text-foreground cursor-pointer"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        ) : null}
+                      </>
+                    )}
                   </div>
                 </div>
 
                 {/* Desktop 6-Column Row */}
                 <div className="hidden grid-cols-[40px_minmax(0,1.45fr)_minmax(110px,0.75fr)_minmax(120px,0.9fr)_68px_132px] items-center gap-3 px-4 py-2 md:grid">
-                  {/* Column 1: Index / Hover Play */}
+                  {/* Column 1: Index / Hover Play (or open collection) */}
                   <div className="flex items-center justify-center">
                     <span
                       className={`text-xs tabular-nums group-hover:hidden ${
@@ -201,11 +217,16 @@ export function TrackTable({
                     </span>
                     <button
                       type="button"
-                      aria-label={`播放 ${row.title}`}
-                      onClick={() => onPlay(row)}
+                      aria-label={hasMultiParts ? `查看合集 ${row.title}` : `播放 ${row.title}`}
+                      title={hasMultiParts ? "查看合集曲目" : "播放"}
+                      onClick={() => (hasMultiParts ? onOpenBilibiliParts?.(row) : onPlay(row))}
                       className="hidden h-7 w-7 items-center justify-center rounded-md text-foreground hover:bg-surface-active group-hover:inline-flex cursor-pointer"
                     >
-                      <Play size={14} fill="currentColor" />
+                      {hasMultiParts ? (
+                        <Layers size={14} aria-hidden="true" />
+                      ) : (
+                        <Play size={14} fill="currentColor" aria-hidden="true" />
+                      )}
                     </button>
                   </div>
 
@@ -249,8 +270,8 @@ export function TrackTable({
                             color: "var(--pink-11)"
                           }}
                         >
-                          <Layers size={11} />
-                          <span>{row.pageCount}P</span>
+                          <Layers size={11} aria-hidden="true" />
+                          <span>合集</span>
                         </span>
                       ) : null}
                     </div>
@@ -276,51 +297,66 @@ export function TrackTable({
 
                   {/* Column 6: Actions */}
                   <div className="flex items-center justify-end gap-0.5">
-                    {onEnqueue ? (
+                    {hasMultiParts ? (
                       <button
                         type="button"
-                        title={isSyncMode ? "加入房间队列" : "加入播放队列"}
-                        aria-label={isSyncMode ? "加入房间队列" : "加入播放队列"}
-                        onClick={() => onEnqueue(row)}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-foreground-muted hover:bg-surface-active hover:text-foreground cursor-pointer"
+                        title="展开合集曲目"
+                        aria-label={`展开合集 ${row.title}`}
+                        onClick={() => onOpenBilibiliParts?.(row)}
+                        className="inline-flex h-7 items-center gap-1 rounded-md border border-surface-border bg-background-secondary px-2 text-xs text-foreground-muted transition-colors duration-250 ease-out hover:bg-surface-hover hover:text-foreground cursor-pointer"
                       >
-                        <ListPlus size={14} />
+                        <span>查看合集</span>
+                        <ChevronRight size={12} aria-hidden="true" />
                       </button>
-                    ) : null}
-                    {showDesktopActions && onToggleFavorite ? (
-                      <button
-                        type="button"
-                        title={liked ? "取消喜欢" : "喜欢"}
-                        aria-label={liked ? "取消喜欢" : "喜欢"}
-                        onClick={() => onToggleFavorite(row)}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md hover:bg-surface-active cursor-pointer"
-                        style={{ color: liked ? "var(--red-9)" : "var(--foreground-muted)" }}
-                      >
-                        <Heart size={14} fill={liked ? "currentColor" : "none"} />
-                      </button>
-                    ) : null}
-                    {showDesktopActions && onAddToPlaylist ? (
-                      <button
-                        type="button"
-                        title="收藏到歌单"
-                        aria-label="收藏到歌单"
-                        onClick={() => onAddToPlaylist(row)}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-foreground-muted hover:bg-surface-active hover:text-foreground cursor-pointer"
-                      >
-                        <Plus size={14} />
-                      </button>
-                    ) : null}
-                    {onRemove ? (
-                      <button
-                        type="button"
-                        title="移除"
-                        aria-label="移除"
-                        onClick={() => onRemove(row)}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-foreground-muted hover:bg-surface-active hover:text-foreground cursor-pointer"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    ) : null}
+                    ) : (
+                      <>
+                        {onEnqueue ? (
+                          <button
+                            type="button"
+                            title={isSyncMode ? "加入房间队列" : "加入播放队列"}
+                            aria-label={isSyncMode ? "加入房间队列" : "加入播放队列"}
+                            onClick={() => onEnqueue(row)}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-foreground-muted hover:bg-surface-active hover:text-foreground cursor-pointer"
+                          >
+                            <ListPlus size={14} />
+                          </button>
+                        ) : null}
+                        {showDesktopActions && onToggleFavorite ? (
+                          <button
+                            type="button"
+                            title={liked ? "取消喜欢" : "喜欢"}
+                            aria-label={liked ? "取消喜欢" : "喜欢"}
+                            onClick={() => onToggleFavorite(row)}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md hover:bg-surface-active cursor-pointer"
+                            style={{ color: liked ? "var(--red-9)" : "var(--foreground-muted)" }}
+                          >
+                            <Heart size={14} fill={liked ? "currentColor" : "none"} />
+                          </button>
+                        ) : null}
+                        {showDesktopActions && onAddToPlaylist ? (
+                          <button
+                            type="button"
+                            title="收藏到歌单"
+                            aria-label="收藏到歌单"
+                            onClick={() => onAddToPlaylist(row)}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-foreground-muted hover:bg-surface-active hover:text-foreground cursor-pointer"
+                          >
+                            <Plus size={14} />
+                          </button>
+                        ) : null}
+                        {onRemove ? (
+                          <button
+                            type="button"
+                            title="移除"
+                            aria-label="移除"
+                            onClick={() => onRemove(row)}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-foreground-muted hover:bg-surface-active hover:text-foreground cursor-pointer"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        ) : null}
+                      </>
+                    )}
                   </div>
                 </div>
               </article>
@@ -337,18 +373,41 @@ export function TrackTable({
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onPlay(contextMenu.row);
-              setContextMenu(null);
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-foreground hover:bg-surface-hover cursor-pointer"
-          >
-            <Play size={13} />
-            <span>立即播放</span>
-          </button>
+          {onOpenBilibiliParts &&
+          contextMenu.row.provider === "bilibili" &&
+          contextMenu.row.bvid ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onOpenBilibiliParts(contextMenu.row);
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-foreground hover:bg-surface-hover cursor-pointer"
+            >
+              <Layers size={13} />
+              <span>查看合集 / 分P</span>
+            </button>
+          ) : null}
+          {!(
+            onOpenBilibiliParts &&
+            contextMenu.row.provider === "bilibili" &&
+            contextMenu.row.bvid &&
+            (contextMenu.row.pageCount ?? 1) > 1
+          ) ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onPlay(contextMenu.row);
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-foreground hover:bg-surface-hover cursor-pointer"
+            >
+              <Play size={13} />
+              <span>立即播放</span>
+            </button>
+          ) : null}
           {onEnqueue ? (
             <button
               type="button"

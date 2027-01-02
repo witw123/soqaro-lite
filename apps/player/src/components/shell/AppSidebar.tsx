@@ -20,29 +20,6 @@ import { useSettingsStore } from "@/stores/settings-store";
 
 export type NavKey = "playlists" | "cloud" | "search" | "sync" | "settings";
 
-export function BrandGlyph({ size = 18 }: { size?: number }) {
-  return (
-    <svg
-      aria-hidden="true"
-      className="shrink-0"
-      fill="none"
-      height={size}
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      viewBox="0 0 24 24"
-      width={size}
-    >
-      <circle cx="7" cy="17.5" r="2.75" fill="currentColor" fillOpacity="0.28" />
-      <circle cx="17" cy="15.5" r="2.75" fill="currentColor" fillOpacity="0.28" />
-      <path d="M9.75 17.5V6.2L19.75 4.4V15.5" />
-      <circle cx="7" cy="17.5" r="2.75" />
-      <circle cx="17" cy="15.5" r="2.75" />
-    </svg>
-  );
-}
-
 export function AppSidebar({
   activeNav,
   onSelectNav,
@@ -96,39 +73,8 @@ export function AppSidebar({
     : "w-full rounded-xl px-3 py-2.5 text-sm justify-start";
 
   const inner = (
-    <>
-      <div className="flex items-center border-b-[0.5px] border-surface-border px-2 py-3">
-        <button
-          type="button"
-          onClick={() => onSelectNav(isDesktop ? "playlists" : "sync")}
-          aria-label="返回首页"
-          className={`flex min-w-0 w-full items-center gap-3 cursor-pointer ${
-            collapsed ? "justify-center" : "px-1"
-          }`}
-        >
-          <span className="app-sidebar__brand-mark flex h-9 w-9 shrink-0 items-center justify-center bg-accent text-white shadow-sm">
-            <BrandGlyph size={18} />
-          </span>
-          {!collapsed ? (
-            <span className="min-w-0 text-left leading-none">
-              <span className="block truncate text-sm font-bold text-foreground tracking-tight">
-                Soqaro
-              </span>
-              <span className="mt-1 block truncate text-xs text-foreground-muted">
-                独立音乐播放器
-              </span>
-            </span>
-          ) : null}
-        </button>
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col items-stretch gap-2 p-2">
+    <div className="flex min-h-0 flex-1 flex-col items-stretch gap-2 p-2">
         <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto" aria-label="主导航">
-          {!collapsed ? (
-            <div className="px-3 pt-1 pb-1 text-xs font-medium text-foreground-muted select-none">
-              音乐空间
-            </div>
-          ) : null}
           {mainItems.map((item) => {
             const Icon = item.icon;
             const active = activeNav === item.id;
@@ -209,7 +155,6 @@ export function AppSidebar({
           </button>
         </div>
       </div>
-    </>
   );
 
   if (isSoftGlass) {

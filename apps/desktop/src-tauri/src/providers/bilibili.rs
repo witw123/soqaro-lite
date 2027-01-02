@@ -157,47 +157,91 @@ impl BilibiliCatalogClient {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let page_count = pages.len();
 
-        let mut parts = Vec::with_capacity(page_count);
+        if pages.len() > 1 {
+            let page_count = pages.len();
+            let mut parts = Vec::with_capacity(page_count);
+            for (idx, page) in pages.iter().enumerate() {
+                let cid = page.get("cid").and_then(Value::as_u64).unwrap_or(0);
+                if cid == 0 {
+                    continue;
+                }
+                let part_name = page.get("part").and_then(Value::as_str).unwrap_or("");
+                let duration_sec = page.get("duration").and_then(Value::as_u64).unwrap_or(0);
+                let (part_title, part_artist) = if !part_name.trim().is_empty() {
+                    clean_bilibili_title(part_name, &main_artist)
+                } else {
+                    (album_title.clone(), main_artist.clone())
+                };
+                let track_ref = format!("{bvid}:{cid}");
+                parts.push(TrackCandidate {
+                    id: format!("bilibili:{track_ref}"),
+                    provider: "bilibili".to_owned(),
+                    provider_track_id: track_ref,
+                    title: if part_title.is_empty() {
+                        format!("P{}", idx + 1)
+                    } else {
+                        part_title
+                    },
+                    artist: if part_artist.is_empty() {
+                        owner_name.to_owned()
+                    } else {
+                        part_artist
+                    },
+                    album: Some(album_title.clone()),
+                    duration_ms: duration_sec * 1000,
+                    artwork_url: artwork_url.clone(),
+                    quality: Some("exhigh".to_owned()),
+                    bvid: Some(bvid.to_owned()),
+                    cid: Some(cid),
+                    page_count: Some(1),
+                });
+            }
+
+            return Ok(BilibiliVideoParts {
+                bvid: bvid.to_owned(),
+                title: album_title,
+                artist: main_artist,
+                artwork_url,
+                page_count: parts.len(),
+                parts,
+            });
+        }
+
+        // Bilibili UGC collection (合集 / ugc_season)
+        if let Some(season_parts) = extract_ugc_season_parts(data, bvid, owner_name, &main_artist, &artwork_url) {
+            return Ok(season_parts);
+        }
+
+        let mut parts = Vec::with_capacity(pages.len());
         for (idx, page) in pages.iter().enumerate() {
             let cid = page.get("cid").and_then(Value::as_u64).unwrap_or(0);
             if cid == 0 {
                 continue;
             }
-            let part_name = page.get("part").and_then(Value::as_str).unwrap_or("");
             let duration_sec = page.get("duration").and_then(Value::as_u64).unwrap_or(0);
-            let (part_title, part_artist) = if page_count > 1 && !part_name.trim().is_empty() {
-                clean_bilibili_title(part_name, &main_artist)
-            } else {
-                (album_title.clone(), main_artist.clone())
-            };
             let track_ref = format!("{bvid}:{cid}");
             parts.push(TrackCandidate {
                 id: format!("bilibili:{track_ref}"),
                 provider: "bilibili".to_owned(),
                 provider_track_id: track_ref,
-                title: if part_title.is_empty() {
+                title: if album_title.is_empty() {
                     format!("P{}", idx + 1)
                 } else {
-                    part_title
+                    album_title.clone()
                 },
-                artist: if part_artist.is_empty() {
+                artist: if main_artist.is_empty() {
                     owner_name.to_owned()
                 } else {
-                    part_artist
+                    main_artist.clone()
                 },
-                album: if page_count > 1 {
-                    Some(album_title.clone())
-                } else {
-                    None
-                },
+                album: None,
                 duration_ms: duration_sec * 1000,
                 artwork_url: artwork_url.clone(),
                 quality: Some("exhigh".to_owned()),
                 bvid: Some(bvid.to_owned()),
                 cid: Some(cid),
-                page_count: Some(page_count),
+                page_count: Some(1),
             });
         }
 
@@ -285,14 +329,160 @@ fn extract_bvid(input: &str) -> Option<String> {
     None
 }
 
+fn extract_ugc_season_parts(
+    data: &Value,
+    fallback_bvid: &str,
+    owner_name: &str,
+    main_artist: &str,
+    fallback_cover: &Option<String>,
+) -> Option<BilibiliVideoParts> {
+    let season = data.get("ugc_season")?;
+    let sections = season.get("sections").and_then(Value::as_array)?;
+    let season_title = season
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(fallback_bvid)
+        .to_owned();
+    let season_cover = normalize_https_url(season.get("cover").and_then(Value::as_str))
+        .or_else(|| fallback_cover.clone());
+
+    let mut parts = Vec::new();
+    for section in sections {
+        let Some(episodes) = section.get("episodes").and_then(Value::as_array) else {
+            continue;
+        };
+        for (idx, ep) in episodes.iter().enumerate() {
+            let ep_bvid = ep
+                .get("bvid")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(fallback_bvid);
+            let ep_cid = ep
+                .get("cid")
+                .and_then(Value::as_u64)
+                .or_else(|| ep.pointer("/page/cid").and_then(Value::as_u64))
+                .unwrap_or(0);
+            let raw_ep_title = ep
+                .get("title")
+                .and_then(Value::as_str)
+                .or_else(|| ep.pointer("/arc/title").and_then(Value::as_str))
+                .unwrap_or("");
+            let duration_sec = ep
+                .pointer("/arc/duration")
+                .and_then(Value::as_u64)
+                .or_else(|| ep.pointer("/page/duration").and_then(Value::as_u64))
+                .unwrap_or(0);
+            let ep_cover = normalize_https_url(ep.pointer("/arc/pic").and_then(Value::as_str))
+                .or_else(|| season_cover.clone());
+
+            let (clean_title, clean_artist) = clean_bilibili_title(raw_ep_title, main_artist);
+            let track_ref = if ep_cid > 0 {
+                format!("{ep_bvid}:{ep_cid}")
+            } else {
+                ep_bvid.to_owned()
+            };
+
+            parts.push(TrackCandidate {
+                id: format!("bilibili:{track_ref}"),
+                provider: "bilibili".to_owned(),
+                provider_track_id: track_ref,
+                title: if clean_title.is_empty() {
+                    format!("P{}", idx + 1)
+                } else {
+                    clean_title
+                },
+                artist: if clean_artist.is_empty() {
+                    owner_name.to_owned()
+                } else {
+                    clean_artist
+                },
+                album: Some(season_title.clone()),
+                duration_ms: duration_sec * 1000,
+                artwork_url: ep_cover,
+                quality: Some("exhigh".to_owned()),
+                bvid: Some(ep_bvid.to_owned()),
+                cid: if ep_cid > 0 { Some(ep_cid) } else { None },
+                page_count: Some(1),
+            });
+        }
+    }
+
+    if parts.len() <= 1 {
+        return None;
+    }
+
+    Some(BilibiliVideoParts {
+        bvid: fallback_bvid.to_owned(),
+        title: season_title,
+        artist: if main_artist.is_empty() {
+            owner_name.to_owned()
+        } else {
+            main_artist.to_owned()
+        },
+        artwork_url: season_cover,
+        page_count: parts.len(),
+        parts,
+    })
+}
+
 fn infer_page_count(title: &str, duration_ms: u64) -> Option<usize> {
     if duration_ms > 10 * 60 * 1000
         || title.contains("合集")
         || title.contains("精选")
+        || title.contains("歌单")
         || title.contains("首")
         || title.contains("全集")
+        || title.contains("专辑")
+        || title.contains("串烧")
+        || title.contains("演唱会")
     {
         return Some(2);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn extracts_ugc_season_episodes_when_single_page() {
+        let data = json!({
+            "title": "枫",
+            "pic": "http://example.com/main.jpg",
+            "ugc_season": {
+                "title": "周杰伦精选歌单合集",
+                "cover": "http://example.com/season.jpg",
+                "sections": [
+                    {
+                        "episodes": [
+                            {
+                                "bvid": "BV1111111111",
+                                "cid": 1001,
+                                "title": "枫",
+                                "arc": { "duration": 275, "pic": "http://example.com/ep1.jpg" }
+                            },
+                            {
+                                "bvid": "BV2222222222",
+                                "cid": 1002,
+                                "title": "夜曲",
+                                "arc": { "duration": 226, "pic": "http://example.com/ep2.jpg" }
+                            }
+                        ]
+                    }
+                ]
+            }
+        });
+        let extracted = extract_ugc_season_parts(&data, "BV1111111111", "音乐合集", "周杰伦", &None)
+            .expect("should extract season episodes");
+        assert_eq!(extracted.title, "周杰伦精选歌单合集");
+        assert_eq!(extracted.page_count, 2);
+        assert_eq!(extracted.parts[0].provider_track_id, "BV1111111111:1001");
+        assert_eq!(extracted.parts[1].provider_track_id, "BV2222222222:1002");
+        assert_eq!(extracted.parts[1].duration_ms, 226_000);
+    }
 }

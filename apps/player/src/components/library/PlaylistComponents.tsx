@@ -127,6 +127,7 @@ export function PlaylistDetailPanel({
   onPlayRow,
   onEnqueueRow,
   onToggleFavorite,
+  onAddToPlaylist,
   onRemoveRow
 }: {
   title: string;
@@ -149,6 +150,7 @@ export function PlaylistDetailPanel({
   onPlayRow: (row: TrackTableRow) => void;
   onEnqueueRow: (row: TrackTableRow) => void;
   onToggleFavorite: (row: TrackTableRow) => void;
+  onAddToPlaylist?: (row: TrackTableRow) => void;
   onRemoveRow?: (row: TrackTableRow) => void;
 }) {
   const totalMs = useMemo(
@@ -272,6 +274,7 @@ export function PlaylistDetailPanel({
         onPlay={onPlayRow}
         onEnqueue={onEnqueueRow}
         onToggleFavorite={onToggleFavorite}
+        onAddToPlaylist={onAddToPlaylist}
         onRemove={onRemoveRow}
       />
     </div>

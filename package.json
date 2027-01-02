@@ -1,6 +1,6 @@
 {
   "name": "soqaro-lite",
-  "version": "3.0.2",
+  "version": "3.0.3",
   "private": true,
   "description": "纯 Rust + Tauri 独立桌面音乐播放器，内置可插拔局域网一起听同步组件与 mDNS 自动发现",
   "packageManager": "pnpm@10.0.0",
